@@ -2,7 +2,7 @@
 
 # Better AI AF for BIONZ XR (Unofficial)
 
-**面向搭载独立 AI 协处理器的 BIONZ XR 微单平台的第三方 `FurNet` 姿态对焦模型家族与 NPU 编译工具链**
+**面向搭载 BIONZ XR 微单平台的 `FurNet` 姿态对焦模型与 NPU 编译工具链**
 
 <p>
   <a href="#1-简述"><img src="https://img.shields.io/badge/Model-FurNet%20v4.1-3D6599?style=flat-square" alt="Model: FurNet v4.1" /></a>
