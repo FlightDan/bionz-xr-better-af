@@ -2,7 +2,7 @@
 
 # Better AI AF for BIONZ XR (Unofficial)
 
-**Independent Third-Party `FurNet` Pose AF Model Family and Vivante NPU Compilation Toolchain for BIONZ XR Cameras with Dedicated AI Processing Units**
+**Third-Party `FurNet` Pose AF Model and Vivante NPU Compilation Toolchain for BIONZ XR Cameras**
 
 <p>
   <a href="#1-overview"><img src="https://img.shields.io/badge/Model-FurNet%20v4.1-3D6599?style=flat-square" alt="Model: FurNet v4.1" /></a>
