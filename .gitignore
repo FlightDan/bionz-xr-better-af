@@ -1,0 +1,94 @@
+# Python virtualenvs and caches
+.venv/
+.venv*/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# Local workspaces, datasets, calibration/eval images, and outputs
+work/
+data/
+datasets/
+calib*/
+unseen*/
+outputs/
+preview*/
+scratch/
+
+# Native C++ / TIM-VX build artifacts
+third_party/
+build/
+cmake-build-*/
+bin/
+*.o
+*.obj
+*.so
+*.dll
+*.dylib
+*.a
+*.lib
+
+# Firmware images, containers, and model weights
+*.DAT
+*.dat
+*.fdat
+*.FDAT
+*.nab
+*.nb
+*.tvx1
+*.ext2
+*.img
+*.bin
+*.pt
+*.pth
+*.onnx
+*.npz
+*.ckpt
+
+# Archives, logs, and temporary files
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+*.rar
+*.tmp
+*.bak
+*.log
+
+# OS and editor metadata
+.DS_Store
+Thumbs.db
+._*
+.vscode/
+.idea/
+
+# Allow tracked documentation figures
+!docs/assets/*.png
+!docs/assets/*.svg
+docs/assets/benchmark_v4_1.png
+docs/assets/benchmark_npu_2_3.png
+docs/assets/furnet_icon.svg
+
+# Local one-off dataset curation scripts (keep untracked)
+tools/apply_neon_qa.py
+tools/apply_v4_neon_annotations.py
+tools/build_v2_pools.py
+tools/build_v4_calib_and_release.py
+tools/build_v4_p2_merged.py
+tools/curate_and_split.py
+tools/download_coco_train2017.py
+tools/eval_pt_model.py
+tools/eval_pt_paf.py
+tools/extract_photos_dataset.py
+tools/extract_v2_extra.py
+tools/filter_and_preview.py
+tools/freeze_coco_val32.py
+tools/make_qa_sheets.py
+tools/make_v4_neon_sheets.py
+tools/package_handoff.py
+tools/prepare_v4_fursuit_pool.py
