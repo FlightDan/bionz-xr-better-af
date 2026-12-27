@@ -61,9 +61,13 @@ Representative challenging scenes from public COCO `val2017` where stock `slot_1
 
 > **Figure 3**: Qualitative wireframe comparison on challenging COCO `val2017` scenes. (a) Extreme horizontal surfing pose: stock completely misses the subject while `v4.1` locks full torso and limbs; (b) strong sunset backlight rear view: stock loses `ch17` neck, torso, and arms while `v4.1` reconstructs the full upper body; (c) chain-link fence occlusion: stock misses the outfielder and fragments the batter while `v4.1` tracks all 4 players; (d) low-light indoor multi-person: stock drops the standing subject's head and seated legs while both `v4.1-human` and `v4.1-fursuit` lock all 3 subjects cleanly without human-domain regression.
 
-#### 2.3.2 Real-World Fursuit Photography Wireframe Comparison (Pending Authorization)
+#### 2.3.2 Real-World Fursuit Photography Wireframe Comparison
 
-> **Pending Authorization**: A 4-scene on-device INT8 (`VIP9000NANODI_PID0XD4`) comparison plate covering dark-fur indoor kemono, outdoor full-body kemono, extreme backlit realistic wolf, and a 3-fursuit close-up hug has been rendered locally and is awaiting final permission from the photographers and fursuiters before publication.
+Side-by-side comparison generated directly from compiled `VPMN v1.15` `slot_12.nb` binaries using the Vivante `VIP9000NANODI_PID0XD4` `INT8` emulator under identical `416×288` inputs and PAF decoding thresholds (`peak_thresh = 0.20`, `paf_thresh = 0.15`):
+
+![Figure 4: Qualitative Wireframe Comparison on Diverse Real-World Fursuit Photography](docs/assets/qual_fursuit_2_3_2.png)
+
+> **Figure 4**: Qualitative wireframe comparison on diverse real-world fursuit photography. (a) Dark-fur indoor kemono portrait: stock completely misses the subject and zero-shot `v4.1-human` produces noisy head keypoints, while `v4.1-fursuit` cleanly locks the nose, eyes, ear roots, `ch17` neck, and crossed arms; (b) outdoor full-body white-fluff kemono: stock drops the eyes and ears, whereas `v4.1-fursuit` locks all head keypoints, scarf-occluded neck, and full-body limbs; (c) extreme backlit realistic wolf silhouette: stock misses entirely and `v4.1-human` recovers only a partial torso, while `v4.1-fursuit` detects head keypoints, neck, and upper-body structure in pitch-dark shadow; (d) 3-fursuit close-up hug: both stock and `v4.1-human` miss all three heads, whereas `v4.1-fursuit` cleanly separates and tracks all three overlapping subjects.
 
 ---
 
