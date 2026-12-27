@@ -15,7 +15,7 @@
 
 > **Research Goal & Tested Hardware**: This framework explores whether modern training and inference techniques (structural re-parameterization, multi-scale feature pyramids, and export-stripped auxiliary supervision) yield measurable accuracy and hardware-efficiency gains on legacy embedded NPUs. End-to-end verification has been completed on **Sony α7CR Ver. 2.01**.
 >
-> **Independence Notice**: This is an independent, unofficial research project with no affiliation, sponsorship, or endorsement from Sony Group Corporation. This repository **contains no vendor code, stock model weights, private photographs, or firmware decryption keys**.
+> **Independence Notice**: This is an independent, unofficial research project with no affiliation, sponsorship, or endorsement from Sony Group Corporation. Neither this repository nor its accompanying release artifacts **contain any source code, firmware binaries, stock model weights, or decryption keys copyrighted or owned under other intellectual property rights by Sony Group Corporation or its affiliates**.
 
 ---
 
@@ -41,7 +41,7 @@ Both models (`FurNet-v4.1-human` and `FurNet-v4.1-fursuit`) outperform the stock
 
 ![Figure 1: Human Pose Evaluation on COCO val2017](docs/assets/benchmark_human_2_1.png)
 
-> **Figure 1**: Human pose evaluation on COCO `val2017`. (a) Instance recall and per-region `PCK@20` on `N = 120` comparing the stock baseline against `FurNet-v4.1-human` and `FurNet-v4.1-fursuit` (overall head `61.1% → 70.6% / 69.5%`, instance recall `85.8% → 98.3% / 95.0%`); (b) consistency verification of both `v4.1` models across the extended `N = 400` validation split.
+> **Figure 1**: Human pose evaluation on COCO `val2017`. (a) Instance recall and per-region `PCK@20` on `N = 120` comparing the stock baseline against `FurNet-v4.1-human` and `FurNet-v4.1-fursuit` (overall head `61.1% → 70.6% / 69.5%`, instance recall `85.8% → 98.3% / 95.0%`); (b) full three-model comparison across the extended `N = 400` validation split (overall head `62.8% → 70.4% / 68.8%`, instance recall `84.5% → 97.8% / 96.0%`, body `34.7% → 46.7% / 45.4%`).
 
 ### 2.2 Held-Out Fursuit Benchmark (`val_fursuit_neon_gt`, `N = 32`)
 
@@ -96,7 +96,7 @@ End-to-end pipeline: `PyTorch` (`FP16 AMP` + `ModelEMA` + `Warmup-Cosine`) → o
 
 To keep the Git repository lightweight, all binary checkpoints and compiled artifacts are distributed via **GitHub Releases** (bundled with `SHA256SUMS.txt` and `LICENSE`):
 
-This repository contains no stock/vendor code.
+Neither this repository nor its Release artifacts contain any Sony proprietary or copyrighted code, firmware binaries, or stock model weights.
 
 | Release Asset | Format & Size | Intended Use |
 |---|---:|---|
@@ -176,3 +176,9 @@ Modifying camera firmware or internal AI dictionary files is a high-risk operati
 - [VeriSilicon/TIM-VX](https://github.com/VeriSilicon/TIM-VX) (`v1.1.34`): OpenVX graph compiler and `VIP9000NANODI_PID0XD4` emulator runtime.
 - [COCO Dataset](https://cocodataset.org/): Public human keypoint benchmark and training dataset.
 - [fwtool.py](https://github.com/DavidBuchanan314/fwtool.py) & [Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE): Public camera container format research (no decryption keys are included in this repository).
+
+### 5.5 Intellectual Property & Clean-Room Compliance
+
+- **No Proprietary Vendor Assets**: Neither this repository nor its accompanying GitHub Releases distribute or contain any source code, decompiled/disassembled listings, firmware images, system binaries (including without limitation `adam_app.bin`, `default.nab`, or `*.rsc`), stock model weights (stock `*.nb`), cryptographic keys, or technological-protection-measure (TPM) circumvention tools copyrighted, owned, or held as trade secrets by Sony Group Corporation, its affiliates, or upstream silicon/software vendors.
+- **Independent Implementation & Clean Provenance**: All training pipelines, graph exporters, and utility scripts in this repository are independently authored. All `FurNet` architectures and weights are trained strictly from scratch on public datasets (e.g., COCO `train2017`) and independently curated annotations, with **zero parameter extraction, weight reuse, or knowledge distillation from stock firmware models**.
+- **Interoperability Scope**: Hardware container layouts and tensor quantization contracts documented or referenced herein (input/output dimensions, channel semantics, `scale/zp`, and `VPMN` interface parameters) are limited strictly to uncopyrightable interface specifications necessary for hardware-software interoperability under applicable statutory exceptions and fair-use principles. Any on-device validation requires the end user to locally supply plaintext files lawfully extracted from hardware they own, in compliance with applicable local laws.
