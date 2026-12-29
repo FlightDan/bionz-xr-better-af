@@ -13,7 +13,7 @@
 
 </div>
 
-> **项目目的与已测试平台**：本框架旨在较早期的嵌入式 NPU 平台上实验现代训练与推理方法（`QARepVGG + DBB` 结构重参数化、导出剥离式 `DINOv2` 跨物种特征蒸馏、折叠图 `QAT` 与逐通道 `MSE` 量化、紧头 `TAL` 与亚像素 `DSNT`、反“吸树枝”遮挡穿透训练等）能否带来实质性的精度与硬件效率改进。当前已在 **Sony α7CR Ver. 2.01** 的人像姿态槽位（`#12 / #13`）与原生动物/鸟类两阶段槽位（`#07 / #08`）上完成全链路验证。
+> **项目目的与已测试平台**：本项目探索在早期嵌入式 NPU 平台上引入现代训练、蒸馏与量化方法能否带来实质性的精度与硬件效率改进。当前已在 **Sony α7CR Ver. 2.01** 上完成验证。
 >
 > **独立性声明**：本项目为独立开发的非官方（Unofficial）研究项目，与 Sony Group Corporation 无任何隶属、赞助或授权关系。本仓库及随附发布产物**不包含任何由 Sony Group Corporation 及其关联公司享有著作权（版权）或其他知识产权的源代码、固件二进制文件、原厂模型权重或解密密钥**。
 
@@ -21,52 +21,44 @@
 
 ## 1. 简述
 
-α7CR 原厂搭载的视觉识别模型（包括 `139` 层 TF 1.x OpenPose 人像模型，以及 `87` 层 SSD 风格动物/鸟类检测器）架构整体已较为陈旧，在极端姿态、前景遮挡（铁丝网、树枝、草丛）、兽装与异域物种上容易失锁。本项目引入现代深度学习技术栈，提供从零独立训练、严格兼容原厂接口的 **`FurNet v5` 模型家族**与完整本地编译工具链（输出标准 `VPMN v1.15`），核心特性如下：
+α7CR 原厂视觉识别模型架构较为陈旧，在极端姿态、前景遮挡（铁丝网、树枝、高草）、兽装与热带物种上容易失锁。本项目提供从零独立训练、严格兼容原厂接口的 **`FurNet v5` 模型家族**与完整本地编译工具链（输出标准 `VPMN v1.15`）：
 
-- **更高的识别精度与更低的硬件开销**：全系四槽（`#07 / #08 / #12 / #13`）均达成 **`100%` 片上高速 VIP SRAM 驻留（`pool_size = 0x0`）**。其中人像姿态槽位 `#12 / #13` 网络层数由原厂 `139` 层精简至 `47` 层（`-66.2%`），彻底消除原厂 `247.8 KiB` 片外显存溢出；野生动物/鸟类检测槽位 `#08` 模型体积缩减 `37.7%`（`-1.43 MiB`）、实机 NPU 稳态仿真耗时降低 **`45.1%`**（`Exotic-30` `shards=4`，`#07` 同步降低 **`16.4%`**），双槽合并较原厂净减重 **`1.36 MiB`（`-24.6%`）**。
-- **零侵入与严格分档硬件隔离**：不修改 `adam_app.bin` 与任何 `*.rsc` 元数据文件，直接复用 `ILCE-7CR` Ver. 2.01 原生跟踪状态机及 `KP 14/15` 颈部遮挡眼部救回逻辑（通过高精度 `ch17 = neck` 无缝协同）。**人类档（`#12 / #13`，`AAAAAAY.rsc`）与动物/鸟类档（`#07 / #08`，`AAAAABY/I/Q.rsc`）保持 100% 数据与槽位隔离**，野生动物模型在人像对照集上保持 `0.0%` 跨档误锁；支持按需单独替换。
+- **更高的识别精度与更低的硬件开销**：四槽（`#07 / #08 / #12 / #13`）均达成 **`100%` 片上高速 VIP SRAM 驻留**。人像姿态槽位 `#12 / #13` 层数由原厂 `139` 层精简至 `47` 层，彻底消除片外显存溢出；动物/鸟类检测槽位 `#08` 模型体积缩减 `37.7%`、实机 NPU 稳态仿真耗时降低 **`45.1%`**，双槽合并体积较原厂缩减 **`24.6%`**。
+- **零侵入与按需替换**：不修改 `adam_app.bin` 与任何 `*.rsc` 元数据文件，直接复用 `ILCE-7CR` Ver. 2.01 原生跟踪状态机及颈部遮挡眼部救回逻辑，支持按需单独替换。
 - **可定制的 `FurNet v5` 模型家族**：
-  - **`FurNet-v5.0-human`（Slots `#12 / #13`）**：仅使用 COCO `train2017` 与零污染纯空景负样本从零训练，在横屏 `#12` 与竖屏 `#13` 全面提升真人头颈眼耳及躯干召回（`#12` 实例召回 `84.5% → 98.2%`，`#13` 竖屏眼部 `PCK@20` 由原厂 `63.6%` 跃升至 **`89.3%`**）。
-  - **`FurNet-v5.0-fursuit`（Slots `#12 / #13`，兽装微调）**：**在保持真人表现全面优于原厂的前提下**，原生支持多风格兽装的眼窗、鼻尖、耳根与脖圈追焦，将未见兽装眼部 `PCK@20` 由原厂 `30.2%` 提升至 **`81.6%`**，遮挡兽装眼部由原厂 `26.9%` 提升至 **`87.5%`**。
-  - **`FurNet-Wild-v5.1`（Slots `#08 → #07`，原生动物/鸟类两阶段）**：`#08`（`320×320` 全图多尺度紧头检测器）与 `#07`（`128×128 → 32×32` 亚像素眼部精修器）协同升级，全面强化常规鸟兽与复杂工况锁眼能力——在 `mVal-90` 实机评测中将端到端锁眼由原厂 `71.7%` 提升至 **`83.3%`**（可见眼 `E2E @PCK4` `64.2% → 77.4%`）；在 `Strat-300`（`300` 常规 + `300` 隔枝 = `600` 帧原厂实机 NPU）分层基准中，常规直检头框 `70.7% →` **`92.7%`**、`E2E @PCK4` `69.0% →` **`82.7%`**，隔枝 `E2E @PCK8` 由原厂 `58.0%` 提升至 **`77.7%`**；在热带鸟/鹦鹉 `Exotic-30` 上将直检头框由原厂 `0.0%` 提升至 **`100.0%`**、锁眼由 `44.4%` 提升至 **`100.0%`**；在 `Twig-30` 重度隔枝与 `Real-8` 实拍自然遮挡上分别达 **`70.0%`**（原厂 `30.0%`）与 **`75.0%`**（原厂 `50.0%`），困难负样本与人像对照误锁均为 **`0.0%`**。
+  - **`FurNet-v5.0-human`（Slots `#12 / #13`）**：仅使用 COCO `train2017` 与纯空景负样本从零训练，全面提升横竖屏真人头颈眼耳及躯干召回（`#12` 实例召回 `84.5% → 98.2%`，`#13` 竖屏眼部 `63.6% →` **`89.3%`**）。
+  - **`FurNet-v5.0-fursuit`（Slots `#12 / #13`，兽装微调）**：在保持真人表现全面优于原厂的前提下，原生支持多风格兽装追焦，未见兽装眼部 `PCK@20` 由原厂 `30.2%` 提升至 **`81.6%`**，遮挡兽装眼部由 `26.9%` 提升至 **`87.5%`**。
+  - **`FurNet-Wild-v5.1`（Slots `#08 → #07`，原生动物/鸟类两阶段）**：`#08` 紧头检测器与 `#07` 亚像素眼部精修器协同升级，在 `mVal-90` 实机评测中将端到端锁眼由原厂 `71.7%` 提升至 **`83.3%`**，并显著增强了热带鸟/动物的识别能力。
 
 ---
 
 ## 2. 对比跑分
 
 **评测协议**：
-- **人像 / 兽装姿态（`#12` `416×288` 横屏、`#13` `288×416` 竖屏）**：全部模型在统一 `RGB` `UINT8`（`scale = 1/255, zp = 0`）letterbox 契约与相同的 OpenPose PAF + `3×3` NMS 解码器（`peak_thresh = 0.20`, `paf_thresh = 0.15`, `min_kps = 3`）下评测，关键点定位采用 `PCK@20`（误差 `<= 20%` 肩宽比例）。
-- **野生动物 / 鸟类两阶段（`#08` `320×320` → `#07` `128×128`）**：实机 `VIP9000NANODI_PID0XD4` 仿真器直接运行已编译的 `VPMN v1.15` 二进制文件，采用统一级联门限（`#08 score >= 0.35`, `obj >= 0.50`, 头部 ROI `expand = 1.35`, `#07 eye_peak >= 0.25`）。
+- **人像 / 兽装姿态（`#12` `416×288` 横屏、`#13` `288×416` 竖屏）**：统一 `RGB UINT8` letterbox 契约与相同的 OpenPose PAF + `3×3` NMS 解码器（`peak_thresh = 0.20`, `paf_thresh = 0.15`, `min_kps = 3`），采用 `PCK@20` 指标。
+- **野生动物 / 鸟类两阶段（`#08` `320×320` → `#07` `128×128`）**：在 Vivante `VIP9000NANODI_PID0XD4` 仿真器上直接运行已编译的 `VPMN v1.15` 二进制，采用统一级联门限（`#08 score >= 0.35`, `obj >= 0.50`, ROI `expand = 1.35`, `#07 eye_peak >= 0.25`）。
 
-### 2.1 真人姿态精度基准评测（Slots `#12` 横屏 & `#13` 竖屏，原厂 vs `FurNet-v5.0-human`）
+### 2.1 真人姿态精度基准评测（Slots `#12` & `#13`，原厂 vs `FurNet-v5.0-human`）
 
 ![图 1：真人姿态精度基准评测（Slots #12 & #13）](docs/assets/benchmark_human_v5_0_zh.png)
 
-> **图 1（Figure 1）**：原厂基线 vs `FurNet-v5.0-human` 在 COCO `val2017` 真人姿态上的对比评测。（a）Slot `#12` 横屏（`416×288`，`N = 400`）：`v5.0-human` 将实例召回由原厂 `84.5%` 提升至 **`98.2%`**（`+13.7 pp`），眼部 `61.6% → 68.7%`、鼻尖 `71.3% → 74.9%`、耳部 `58.8% → 66.9%`、头部 `62.8% → 69.4%`、颈部 `ch17` `58.4% → 65.5%`、躯干 `34.7% → 45.5%`（`+10.8 pp`）全线领先；（b）Slot `#13` 竖屏匹配集（`288×416`，`N = 24`）：`v5.0-human` 实例召回达 **`100.0%`**（原厂 `95.8%`），眼部由原厂 `63.6%` 飙升至 **`89.3%`（`+25.7 pp`）**，头部由 `69.9%` 跃升至 **`84.7%`**，躯干由 `45.5%` 升至 **`50.8%`**（扩展竖屏集 `N = 120` 达 `98.3% / 86.9% / 85.6% / 53.8%`；遮挡集 `#12 coco_occ24` 达 `100.0%` 实例、`82.1%` 眼部与 `49.3%` 躯干）。
+### 2.2 兽装盲测与真人眼部锁焦对照（Slots `#12` & `#13`）
 
-### 2.2 兽装盲测与真人眼部锁焦对照（Slots `#12` & `#13`，原厂 vs `v5.0-human` vs `v5.0-fursuit`）
-
-该盲测集与训练集在文件名与拍摄源路径上严格零重叠，涵盖多种兽装画风、侧脸、暗光、多人同框及重度网格/条状遮挡：
+盲测集与训练集严格零重叠，涵盖多种兽装画风、侧脸、暗光、多人同框及遮挡场景：
 
 ![图 2：未见兽装盲测与真人眼部锁焦对照（Slots #12 & #13）](docs/assets/benchmark_fursuit_v5_0_zh.png)
 
-> **图 2（Figure 2）**：未见兽装盲测与真人眼部锁焦率同步对照（原厂 vs `v5.0-human` vs `v5.0-fursuit`）。（a）未见兽装与遮挡评测：在 `#12 val_fursuit`（`N = 32`）上，`v5.0-fursuit` 将实例召回由原厂 `71.9%` 推升至 **`100.0%`**（零样本 `v5.0-human` `90.6%`），眼部由原厂 `30.2%` 跃升至 **`81.6%`**（`v5.0-human` `52.1%`），鼻尖 `30.0% → 85.7%`、头部 `33.1% → 61.7%`、颈部 `ch17` `59.4% → 92.9%`（无缝驱动机身 `KP 14/15` 眼部救回）、躯干 `32.9% → 69.9%`；在遮挡集 `#12 fs_occ16` 上眼部由原厂 `26.9%` 飙升至 **`87.5%`**（完整 `fs_occ32` `84.6%`），在竖屏 `#13 val_fursuit_16` 上眼部由 `37.5%` 升至 **`76.0%`**（完整 `#13 val_fursuit` `N = 32` 达 `80.4%` 眼部 / `82.1%` 颈部）；（b）真人 COCO 全套眼部锁焦率对照（`PCK@20`）：`v5.0-fursuit` 在全部 4 个真人基准上均全面优于原厂——`#12 Val400`（`69.1%` vs 原厂 `61.6%` / `v5.0-human` `68.7%`）、`#12 Val120`（`70.4%` vs `60.6%` / `69.4%`）、`#12 Occ24`（`77.5%` vs `72.5%` / `82.1%`）与 `#13 Port24`（`69.7%` vs `63.6%` / `89.3%`），且在 `clean_empty_60` 纯空景集上取得 **`0.0%`（`0/60`）** 误检与 `0.0235 / 0.0280`（头/全通道）极低底噪。
-
 ### 2.3 人像与兽装定性线框对比
 
-以下人像与兽装定性图均直接运行已编译的 `VPMN v1.15` 二进制模型（`slot_12.nb`），在 Vivante `VIP9000NANODI_PID0XD4` 仿真器下完成真实 `INT8` 推理并采用完全一致的后处理门限解码绘制。
+以下定性对比均直接运行已编译的 `slot_12.nb`，在 `VIP9000NANODI_PID0XD4` 仿真器下完成真实 `INT8` 推理并采用一致门限绘制。
 
-#### 2.3.1 真人复杂场景线框对比（4 张真实 COCO `val2017` 测试图，实机 NPU `slot_12.nb`）
+#### 2.3.1 真人复杂场景线框对比（COCO `val2017`）
 
 ![图 3：真实 COCO val2017 复杂测试场景定性线框对比](docs/assets/qual_coco_v5_0_zh.png)
 
-> **图 3（Figure 3）**：4 张真实 COCO `val2017` 复杂测试场景实机 NPU 骨架线框对比（原厂 `#12` vs `FurNet-v5.0-human` vs `FurNet-v5.0-fursuit`，零合成遮挡）。（a）高空滑板极限动态姿态（`#000000377635`）：原厂眼部失准且头部偏位（`Eyes 0% / Head 33.3% / Body 35.7%`），`v5.0-human` 精准锁定眼部与完整头部（`Eyes 100% / Head 100% / Body 42.9%`），`v5.0-fursuit` 同样达成 `Eyes 100% / Body 50.0%`；（b）前景密集铁丝网棒球场景（`#000000359540`）：原厂漏检远景外野手且击球手骨架断裂（`Neck 0% / Body 23.1%`），`v5.0-human` 与 `v5.0-fursuit` 均稳定穿透铁丝网锁定全部球员（`Neck 100% / Head 40.0% / Body 50.0%`）；（c）暗光室内多人办公场景（`#000000013659`）：原厂丢失近景人物眼部且远景多人骨架残缺（`Eyes 0% / Body 40.0%`），`v5.0-human` 完整重建全员头眼与躯干（`Eyes 100% / Head 100% / Body 80.0%`），`v5.0-fursuit` 亦达 `Head 75.0% / Body 80.0%`；（d）暗光动态模糊多人室内场景（`#000000010707`）：原厂眼部 `0%`、头部 `25.0%` 且将坐姿人物拆裂（`n = 4` vs 3 位真实主体），`v5.0-human`（`Body 78.6%`）与 `v5.0-fursuit`（`Body 71.4%`）双双实现 **`Eyes 100% / Head 100%`** 与精确 `3/3` 主体锁定。
-
-#### 2.3.2 兽装实拍线框对比（4 组真实多风格实拍场景，实机 NPU `slot_12.nb`）
+#### 2.3.2 兽装实拍线框对比
 
 ![图 4：多风格实拍兽装定性骨架线框对比](docs/assets/qual_fursuit_v5_0_zh.png)
-
-> **图 4（Figure 4）**：4 组经典真实多风格兽装实拍的实机 NPU 骨架线框对比（原厂 `#12` vs 零样本 `FurNet-v5.0-human` vs `FurNet-v5.0-fursuit`，共 6 位兽装主体）。全集统计中，原厂锁定 **`0/12`** 只眼、**`0/30`** 个头部关键点，零样本 `v5.0-human` 出现残片或漏检，而 **`v5.0-fursuit` 达成精确 `6/6` 主体、`12/12`（`100%`）双眼、`30/30`（`100%`）头部关键点满锁且零鬼影骨架**：（a）室内暗毛兽装斜构图肖像中原厂完全漏检（`0 dets`），`v5.0-human` 碎裂为 3 段（仅 1 眼），`v5.0-fursuit` 精准收束单主体满锁头眼与躯干（`14 kps`，`eye_pk = 0.89`）；（b）户外白毛兽装木桥全身坐姿中原厂丢失全部头部与眼部（`0/2` 眼），`v5.0-human` 头部出现重叠鬼影残片（`n = 2`），`v5.0-fursuit` 达成 **`18/18`** 全身满点精确单主体锁定（`eye_pk = 0.80`）；（c）极限逆光写实狼剪影中原厂完全失明，`v5.0-human` 仅输出 5 点残躯（`0/2` 眼），`v5.0-fursuit` 穿透全黑逆光面部完整锁定双眼、鼻尖、双耳尖与躯干（`14 kps`，`eye_pk = 0.67`）；（d）日光三兽紧贴特写合抱中原厂仅检出 3 点手臂残片、`v5.0-human` 完全漏检（`0 dets`），`v5.0-fursuit` 清晰分离全部 `3/3` 主体并锁定 `6/6` 眼窗与 `15/15` 头部关键点（`14 / 14 / 11 kps`，`eye_pk = 0.95`）。
 
 ---
 
@@ -74,55 +66,37 @@
 
 #### 2.4.1 常规鸟兽识别能力与实机 NPU 推理效率（`FurNet-Wild v5.1`，Slots `#08 → #07`）
 
-面向日常野生动物与飞羽拍摄，我们对跨物种百科语料进行了精细清洗与严格去重，并围绕现代嵌入式 NPU 重构了两阶段管线：以 `QARepVGG + DBB` 结构重参数化骨干替代原厂 87 层旧式 SSD，训练期挂载导出剥离式冻结 `DINOv2-Large` 跨物种特征蒸馏，搭配紧头 `TAL` 动态分配、局部 `5×5` `DSNT` 亚像素眼部监督、折叠图 `QAT Soup` 与逐通道 `MSE` 静态量化。由此在实机分层验证集 `mVal-90`、`Strat-300` 大规模实机眼部级联（按全量 `2,825` 鸟/兽及 4 源比例等比分层抽样 `300` 常规 + `300` 隔枝 = `600` 帧原厂实机 NPU：常规直检头框 `70.7% → 92.7%`、`E2E @PCK8` `77.7% → 86.0%`、`E2E @PCK4` `69.0% → 82.7%`、`E2E @PCK2` `48.3% → 67.7%`；隔枝直检头框 `57.7% → 88.3%`、`E2E @PCK8` `58.0% → 77.7%`、`E2E @PCK4` `51.7% → 72.0%`）以及全量 `VAL-4,556`（`n = 2,825` 含精确可见眼真值：`96.96%` 检出、`92.78%` 直检头框、`93.45%` 物种匹配锁眼、`86.65%` 端到端 `E2E @PCK8`、`82.41%` `E2E @PCK4`，条件中位误差仅 **`1.28 px`**、`99.26%` 锁眼落入原始头框内）上实现全面精度跃升；同时实现全槽 `pool_size = 0x0` 片上驻留，双槽体积净减 **`1.36 MiB`（`-24.6%`，仅为原厂 `75.4%`）**，`#08` 实机稳态仿真耗时降低 **`45.1%`**（`Exotic-30` `shards=4`，3 帧同机 `shards=3` 探针降低 `22.8%`），`#07` 耗时同步降低 **`16.4%`**。
-
 ![图 5：野生动物与鸟类通用对焦能力及实机 NPU 推理耗时（Slots #08 → #07）](docs/assets/benchmark_wildlife_general_v5_1_zh.png)
-
-> **图 5（Figure 5）**：野生动物与鸟类通用能力及实机 NPU 延迟对比（原厂 vs `FurNet-Wild v5.1`，统一门限 `#08 score >= 0.35, obj >= 0.50, expand = 1.35, #07 eye_peak >= 0.25, taylor_soft5x5`；`#08` 边界帧实机 `.nb` 对齐 `99.96%–99.97% <= 2 LSB` 且 `0` 框差异，`#07` 实机对齐 `99.997%–100.0%`）。（a）分层实机验证集 `mVal-90`（`60` 张常规鸟兽正样本，其中 `53` 张含精确可见眼真值）：`Wild v5.1` 将全正样本 `#08` 直检头框由原厂 `56.7%` 拉升至 **`80.0%`（`+23.3 pp`）**、端到端物种锁眼由 `71.7%` 提升至 **`83.3%`（`+11.7 pp`）**（跨物种错头框 `4 → 0`）；在 `n = 53` 可见眼子集上，原始锁眼由 `79.2%` 升至 **`88.7%`**，空间验证 `E2E @PCK8` 由 `75.5%` 升至 **`81.1%`**，高精度 `E2E @PCK4` 由 `64.2%` 跃升至 **`77.4%`（`+13.2 pp`）**，条件误差由 `2.01 px` 降至 **`1.86 px`**（另在 `paired_84 Clean-30` 上端到端锁眼由 `73.3%` 升至 **`86.7%`**、直检头框 `40.7% → 74.1%`）；（b）分层大规模眼部级联 `Strat-300`（按全量 `2,825` 可见眼源比例等比抽样 `300` 常规 + `300` 隔枝 = `600` 帧原厂 `slot_08.nb → slot_07.nb` 实机 WSL2 NPU vs `Wild v5.1`，含 `169` 鸟类 + `131` 兽类）：常规工况下 `Wild v5.1` 将直检头框由原厂 `70.7%` 推升至 **`92.7%`（`+22.0 pp`）**、`E2E @PCK8` 由 `77.7%` 提升至 **`86.0%`（`+8.3 pp`）**、`E2E @PCK4` 由 `69.0%` 提升至 **`82.7%`（`+13.7 pp`）**（原始锁眼 `85.0% → 92.3%`、亚像素 `E2E @PCK2` `48.3% → 67.7% [+19.3 pp]`、条件中位误差 `1.74 → 1.23 px`）；叠加隔枝遮挡后，直检头框由原厂 `57.7%` 跃升至 **`88.3%`（`+30.7 pp`）**、`E2E @PCK8` 由 `58.0%` 跃升至 **`77.7%`（`+19.7 pp`）**、`E2E @PCK4` 由 `51.7%` 跃升至 **`72.0%`（`+20.3 pp`）**（隔枝锁眼 `62.3% → 87.7% [+25.3 pp]`，且与全量 `VAL-4,556` `n = 2,825` 的 `PCK@8` 偏差仅 `<= 0.7 pp`；全量 `640` 难负样本 `#08` 误检仅 `0.78%`）；（c）WSL2 `nbg_runner` 同机实测延迟（越低越好）：`#08` 在 `Exotic-30`（`shards=4`）上由 `44.82 s/f` 降至 **`24.59 s/f`（`-45.1%`，`1.82×`）**、在 3 帧探针（`shards=3`）上由 `53.60` 降至 **`41.39 s/f`（`-22.8%`）**；`#07` 在 `Exotic-120` 上由 `9.41` 降至 **`7.87 s/ROI`（`-16.4%`）**、在 `mVal-90` 上由 `15.08` 降至 **`12.73 s/ROI`（`-15.6%`）**。
 
 ![图 6：常规真实野生动物场景两阶段定性对比](docs/assets/qual_wildlife_general_v5_1_zh.png)
 
-> **图 6（Figure 6）**：4 组 100% 真实常规野生动物实拍（NABirds、AP-10K 与 Wikimedia Commons CC，零水印、零合成）上的原生两阶段（`#08 → #07`）实机 NPU 对比（青色角标为 `#08` 身体框，黄色实框为 `#08` 头部框，亮绿方框为 `#07` 锁定眼位，右下角附 `#07` `128×128` ROI 原始 NPU 热力图）。（a）水面飞翔鸬鹚（`mVal-90 #12`）：原厂仅以大身体框兜底导致 `#07` 丢眼（`pk = 0.17`），`Wild v5.1` 精准输出紧致头框并锁眼（`head 0.36`，`pk = 0.85`，定位误差仅 **`0.58 px`**）；（b）草原斑马（`mVal-90 #35`）：原厂躯干兜底触发 `#07` 拒判为背景，`Wild v5.1` 直接锁定头部与兽眼（`head 0.64`，`pk = 0.96`，定位误差仅 **`0.97 px`**）；（c）逆光暗色飞羽剪影：原厂躯干兜底丢眼（`pk = 0.17`），`Wild v5.1` 锁定小目标紧致头框与眼位（`head 0.49`，`pk = 0.64`）；（d）林下暗羽新西兰鸲鹟：原厂眼部热力图濒临门限（`pk = 0.27`），`Wild v5.1` 输出高置信头框与锐利眼部峰值（`head 0.69`，`pk = 0.98`）。
-
 #### 2.4.2 复杂与困难工况：热带鸟/鹦鹉、重度自然遮挡与误报控制
-
-在实际野外拍摄中，包括 α7CR 原厂在内的诸多传统视觉模型常在两类困难工况下出现严重头框塌陷与失锁：其一是**热带鸟类与鹦鹉等异域物种**（超大钩状喙、高饱和羽色与特写构图），原厂 `#08` 在严格按物种分类选取的 100% 实机 `Exotic-30` 评测中，对 `18` 种热带鸟类的直接物种头框检出率为 **`0/18 (0.0%)`**（端到端锁眼仅 `44.4%`），对全部 `8` 种鹦鹉/金刚鹦鹉的直检头框亦为 **`0/8 (0.0%)`**（仅靠身体框兜底锁眼 `62.5%`）；其二是**前景密集枝叶、高草与枯枝遮挡**，原厂极易发生“吸树枝”或失明（`Real-8` 实拍自然遮挡头检 `37.5%` / 锁眼 `50.0%`，`Twig-30` 隔枝头检 `22.2%` / 锁眼 `30.0%`）。
-
-针对上述瓶颈，我们在 `FurNet-Wild v5.1` 中实施了四项定向攻坚：（1）引入 `Birds-525` 与 `AnimalWeb-332` 跨物种长尾语料、完成 `1,314` 例物种分类修正并强化特写/边缘截断头部构图训练；（2）在 `#07` 中解耦负样本分类损失（`l_neg_cls = 0.0`）消除彩羽鸟类坍缩、建立 `OUT[3]` 可见度死区，并经 `160` 张大图人工视觉审计精筛难例；（3）借助 `QARepVGG + DBB` 的 `1×3 / 3×1` 条形卷积分支、`Anti-Twig` 穿眼遮挡合成、`6×` 清晰→隔枝 `Self-EMA` 一致性蒸馏与冻结 `DINOv2-Large` MGD 语义蒸馏穿透前景枝叶；（4）采用紧头 `TAL`、冻结颈部三频段头框再校准与暗色动物/难负样本专项微调（Phase 11），在大幅拉升困难工况召回的同时严守极低误报率。
 
 ![图 7：困难野生动物工况评测：自然遮挡、热带/异域物种与误报率](docs/assets/benchmark_wildlife_hard_v5_1_zh.png)
 
-> **图 7（Figure 7）**：困难工况实机 NPU 对比（原厂 vs `FurNet-Wild v5.1`）。（a）户外自然遮挡与隔枝：`Real-8` 真实 Wikimedia 遮挡盲测中，头检由原厂 `37.5% (3/8)` 翻倍至 **`75.0% (6/8)`**、严格物种锁眼由 `50.0% (4/8)` 升至 **`75.0% (6/8)`**；扩展 `Wiki-14` 头检 `42.9% → 71.4%`、锁眼 `50.0% → 71.4%`；`Twig-30`（`n = 30`）重度隔枝头检由 `22.2%` 跃升至 **`63.0% (+40.8 pp)`**、锁眼由 `30.0%` 暴涨至 **`70.0% (+40.0 pp)`**；（b）热带鸟/鹦鹉与异域哺乳动物（`Exotic-30` 100% 实机 `nbg_runner`）：`Parrots-8`（8 种鹦鹉/金刚鹦鹉）直检头框由原厂 `0.0% (0/8)` 跃升至 **`100.0% (8/8)`**、锁眼由 `62.5%` 升至 **`100.0%`**；`TropB-18`（18 种热带鸟）直检头框 `0.0% →` **`100.0%`**、锁眼 `44.4% →` **`100.0%`**；`ExoMam-12` 异域兽类 `Head@IoU50` 由 `66.7%` 升至 **`91.7%`**；全集 `Exotic-30` 一阶段 `mAP@50` 由 `34.2% (34.16%)` 飙升至 **`84.1% (84.08%, +49.9 pp)`** 且跨物种错头框 `3 → 0`（扩展 `Exotic-248` `v5.1` 达 **`98.8%`** 锁眼 / **`91.8%`** `mAP@50`；`Exotic-120` `#07` `PCK@4` 由 `97.2%` 升至 **`100.0%`**；暗毛盲测 `blind_dark` `N = 81` 暗毛头检达 `51.5%`、`34/34` 锁眼均落入原头框内、暗景难负 `#08` 误检由 `40.0%` 压降至 **`13.3%`**）；（c）误报率（越低越好）：`Wild v5.1` 在 `paired_84` 难负样本（`0/16` vs 原厂 `6.2%`）、人像跨档对照（`0/8` vs 原厂 `12.5%`）、`mVal-90` 难负（`0/30` vs 原厂 `3.3%`）及 `#07` 难负集（`n = 150`，`vis >= 0.55` 伪可见率 `0/150` vs 原厂 `100.0%`，平均伪可见度 `0.9871 → 0.0074` 直降 **`134×`**）四项基准上均为 **`0.0%`**；全量 `VAL-640` 难负集 `#08` 误检仅 **`0.78% (5/640)`**，终端 `@0.35` 误锁率低至 **`0.47% (3/640)`**。
-
 ![图 8：热带鹦鹉/异域鸟类与重度自然遮挡两阶段定性对比](docs/assets/qual_wildlife_hard_v5_1_zh.png)
-
-> **图 8（Figure 8）**：4 组 100% 真实热带鹦鹉/异域鸟类与重度自然遮挡实拍原图（零人工贴枝、零水印）的实机 NPU 对比，原厂全部失锁（`0/4`），`Wild v5.1` 达成 **`4/4`** 紧致头框与精准锁眼。（a）热带绯红金刚鹦鹉（`Exotic-30`）：原厂完全漏检（`0 dets`），`Wild v5.1` 稳定输出紧致头框并锁眼（`head 0.64`，`pk = 0.98`）；（b）极端大喙巨嘴鸟特写：原厂完全漏检（`0 dets`），`Wild v5.1` 精准锁定头框与鸟眼（`head 0.66`，`pk = 0.96`）；（c）大面积虚化绿叶遮挡的棕腹短翅莺（Wikimedia CC）：原厂完全失明（`0 dets`），`Wild v5.1` 穿透前景叶片锁定头框与鸟眼（`head 0.50`，`pk = 0.87`）；（d）高草遮面的花豹（Wikimedia CC）：原厂将左耳误判为身体且 `#07` 拒判为背景（`pk = 0.02`），`Wild v5.1` 穿透高草完整锁定面部头框与双眼（`head 0.57`，`pk = 0.97`）。
 
 ---
 
 ## 3. 技术栈与训练方法
 
-### 3.1 技术栈与代际演进对比
+### 3.1 核心架构对比
 
-核心链路：`PyTorch`（`FP16 AMP` + `ModelEMA` + `Warmup-Cosine`）→ 离线基座特征蒸馏（冻结 `DINOv2-Large`）与自动精标 → 折叠图尾段 `QAT` + `QAT Checkpoint Soup` → 静态 `8-bit` 逐通道 `SYMMETRIC_PER_CHANNEL` + `MSE` 激活截断 + 自研 `TVX1` 中间图 → `VeriSilicon TIM-VX v1.1.34`（`VPMN v1.15`）硬件编译与 `nbg_runner` 实机整数仿真对齐。
+核心链路：`PyTorch`（`FP16 AMP` + `ModelEMA`）→ 冻结 `DINOv2-Large` 跨物种特征蒸馏 → 折叠图尾段 `QAT` & `QAT Soup` → 静态 `8-bit` 逐通道权重 + `MSE` 激活量化 → `VeriSilicon TIM-VX v1.1.34`（`VPMN v1.15`）编译与实机整数仿真对齐。
 
-| 维度 | 原厂基线（ILCE-7CR v2.01） | `FurNet v4.1`（第一代） | 本项目 **`FurNet v5.0 / Wild v5.1`** | 实机与精度上的实质改进 |
-|---|---|---|---|---|
-| **骨干与重参数化** | `#12/#13`: 串行 `139` 层；`#08`: `87` 层 SSD | `RepBlock`（`3×3 + 1×1 + Identity BN`） | **`QARepVGG + DBB`**（引入 `1×3 / 3×1` 条形抗树枝分支 + `Post-Sum BN` 均衡量化方差，导出期 100% 无损折叠为单层 `3×3 Conv`） | `#12/#13` 保持 `47` 层（`-66.2%`），`#08` 降至 `67` 层且体积缩减 **`37.7%`**，条形边缘/树枝分辨力更强且零额外算子 |
-| **多尺度与解码头** | 纯 `stride-8` 局部卷积 / 旧式静态 SSD 匹配 | 双级 `Deconv` FPN（`stride-32→16→8`） | `#12/#13` `Deconv FPN` + `#08` **`RepBiFPN` + 紧头 `TAL` 动态分配 + 框尺度正则** + `#07` **局部 `5×5` `DSNT` 亚像素质心损失** | 彻底消除大框吸背景与特写断连，`mVal-90` `#08` `mAP@50` 达 **`79.1%`**（`+21.7 pp` vs 原厂）、鸟头召回 **`+30.0 pp`**（全量 `4,556` 达 `82.6%`） |
-| **导出剥离式蒸馏** | 无 | 单通道前景对齐 `fg_aux` | **冻结 `DINOv2-Large` MGD 跨物种语义蒸馏 + `Self-EMA` 清晰→遮挡一致性蒸馏**，导出 `.nb` 时 100% 剥离 | 以大模型跨物种语义击穿伪装、暗毛与树枝遮挡，实机 NPU **零延迟、零显存开销** |
-| **量化管线** | 常规 `INT8` PTQ | 全局 `min/max` 静态 PTQ | **折叠图尾段 `QAT` + `SYMMETRIC_PER_CHANNEL` 权重 + `MSE` 最优激活截断 + `QAT Soup` + `train2017` 校准集** | 量化 MAE 直降 **`1.99×–2.40×`**，`#08` 边界帧实机对齐 **`99.96%–99.97% <= 2 LSB`**（`0` 框差异），`#13` 竖屏眼部较原厂提升 **`+25.7 pp`** |
-| **抗遮挡与片上 SRAM** | `#12/#13` `pool = 0x3df40`（`247.8 KiB` 片外溢出） | 基础空景 `neg_peak` + `pool = 0x0` | **`Anti-Twig` 穿眼遮挡合成 + 零污染纯负样本语料 + 解耦 `#07` 分类/可见度死区**，全系严控峰值 `< 2 MiB VIP SRAM` | 四槽全系 **`pool_size = 0x0`**，`#08` 稳态耗时 **`-45.1%`**（`#07 -16.4%`），`Twig-30` 锁眼 **`30.0% → 70.0%`**（`Exotic-30` 热带鸟 **`100.0%`**）、遮挡兽装眼部 **`87.5%`** |
+| 维度 | 原厂基线（ILCE-7CR v2.01） | **`FurNet v5.0 / Wild v5.1`** | 核心改进 |
+|---|---|---|---|
+| **骨干与重参数化** | `#12/#13` 139 层；`#08` 87 层 SSD | **`QARepVGG + DBB`**（含 `1×3 / 3×1` 条形抗遮挡分支，导出无损折叠为单 `3×3 Conv`） | `#12/#13` 精简至 47 层、`#08` 降至 67 层且体积缩减 `37.7%`，零额外算子开销 |
+| **多尺度与解码头** | `stride-8` 局部卷积 / 静态 SSD | `#12/#13` `Deconv FPN`；`#08` **`RepBiFPN` + 紧头 `TAL`**；`#07` **局部 `5×5` `DSNT`** | 消除大框吸背景与特写断连，亚像素眼部定位更稳 |
+| **导出剥离式蒸馏** | 无 | **冻结 `DINOv2-Large` MGD 语义蒸馏 + `Self-EMA` 清晰→遮挡一致性蒸馏** | 提升伪装、暗毛与遮挡穿透能力，导出 `.nb` 时 100% 剥离（零推理开销） |
+| **量化管线** | 常规 `INT8` PTQ | **折叠图尾段 `QAT` + `SYMMETRIC_PER_CHANNEL` + `MSE` 激活截断 + `QAT Soup`** | 量化 MAE 降低约 `2×`，实机 `INT8` 仿真与浮点高度一致 |
+| **抗遮挡与片上 SRAM** | `#12/#13` 存在片外显存溢出 | **`Anti-Twig` 穿眼遮挡合成 + 纯净负样本 + `#07` 分类/可见度解耦** | 四槽 100% 片上 VIP SRAM 驻留，`#08` 稳态仿真耗时降低 `45.1%` |
 
-### 3.2 训练、隔离与硬件编译流程
+### 3.2 训练与编译流程
 
-- **`FurNet v5.0` 人像/兽装两阶段（Slots `#12 / #13`，`clean 1+2+3+4`）**：
-  - **阶段 1（真人底座）**：基于全量 COCO `train2017` 与经严格核验零人像污染的纯空景/动物/物体负样本（`12.9%–13.3%` 比例，`neg_peak_w = 0.08`，无破坏性 OHEM）从零训练，挂载导出剥离式 `DINOv2-Large` 与 `Self-EMA` 遮挡蒸馏，尾段执行折叠图 `QAT` 与 `U8` 门控 `QAT Soup` 择优，使用 `train2017` 代表帧完成 `MSE` 静态校准。
-  - **阶段 2（兽装微调）**：结合 `YOLO26x-Pose` 预标躯干与人工精修 6 点头颈标注，在混入真人样本与纯净负样本下微调，全程**零混入任何野生动物/鸟类正样本目标**。
-- **`FurNet-Wild v5.1` 动物/鸟类原生两阶段（Slots `#07 / #08`）**：
-  - **Slot `#08` 全图紧头检测器**：在 `118,863` 张跨物种百科语料（`Birds-525`、`AnimalWeb-332`、`AP-10K`、`COCO-Wild` 经 `#07` 紧头校准与去重）上引入 `Anti-Twig` 穿眼遮挡、暗色伪装与边缘截断增强，结合紧头 `TAL`、冻结颈部三频段头框再校准与 `QAT Soup` 导出。
-  - **Slot `#07` 亚像素眼部精修器**：在 `104,794` 条多物种头部裁剪与人工复审难例上，采用解耦 `l_neg_cls = 0.0`（彻底消除异域彩鸟类别塌陷）、`OUT[3]` 可见度死区、`6×` 清晰→隔枝 `Self-EMA` 蒸馏与局部 `5×5` `DSNT` 亚像素监督训练 `wide` 零池模型。
-- **编译器扩展、`GL.OCB_REMAP` 清洗与[无密钥回填](#42-适配机型的无密钥本地校验回填)**：在 [native/pose_nbg_compiler.cpp](native/pose_nbg_compiler.cpp) 中原生支持 `SYMMETRIC_PER_CHANNEL`、`Reshape`、`Transpose (Permute)` 与 `Sigmoid` 以完整覆盖 `#07`（`[3,1]` 二维输出）及 `#08`（21 输出含 `[6,S,S,1]` NHWC 置信度转置）二进制契约，并自动无损剥离 `TIM-VX v1.1.34` 在 `op[1..N-1]`（`SH/NN/TP`）命令缓冲中硬编码的 24B `GL.OCB_REMAP`（`0x08010E4E/4F/50`）模板以防真机覆写全局 NPU SRAM 重映射寄存器；所有产物均经 `nbg_runner` 实机仿真对齐与 [tools/nab_tool.py](tools/nab_tool.py) 严格契约审计（含 `ocb_remap_op_clobbers == 0` 门禁）后，方可回填至用户自行提取的明文 `default.nab`。
+- **`FurNet v5.0`（Slots `#12 / #13`）**：阶段 1 基于 COCO `train2017` 与纯空景负样本从零训练真人底座（挂载导出剥离式 `DINOv2-Large` 与遮挡蒸馏，尾段执行折叠图 `QAT`）；阶段 2 结合自动预标与头颈人工精修微调多风格兽装。
+- **`FurNet-Wild v5.1`（Slots `#08 → #07`）**：`#08` 基于跨物种鸟兽语料与 `Anti-Twig` 遮挡增强训练紧头检测器；`#07` 结合解耦负样本分类、可见度死区、`Self-EMA` 隔枝蒸馏与 `5×5 DSNT` 训练亚像素眼部精修器。
+- **编译器扩展与安全审计**：[native/pose_nbg_compiler.cpp](native/pose_nbg_compiler.cpp) 原生支持逐通道量化及 `#07/#08` 输出算子，并自动剥离 `TIM-VX v1.1.34` 非初始化算子中的 `GL.OCB_REMAP` 模板以防覆写全局 SRAM 寄存器；产物经实机仿真对齐与 [tools/nab_tool.py](tools/nab_tool.py) 契约审计后方可本地回填。
 
 ---
 
@@ -130,123 +104,96 @@
 
 ### 4.1 产物清单（GitHub Releases 托管）
 
-为保持 Git 主仓库轻量，所有独立模型权重与编译产物统一发布在 **[GitHub Releases](https://github.com/FlightDan/bionz-xr-better-af/releases)**（最新稳定版：**[v5.0.0](https://github.com/FlightDan/bionz-xr-better-af/releases/tag/v5.0.0)**，附完整 `audit_report.json`、`SHA256SUMS.txt` 与 `LICENSE`）：
+所有独立模型权重与编译产物均发布于 **[GitHub Releases](https://github.com/FlightDan/bionz-xr-better-af/releases)**（最新稳定版：**[v5.0.0](https://github.com/FlightDan/bionz-xr-better-af/releases/tag/v5.0.0)**，附 `audit_report.json`、`SHA256SUMS.txt` 与 `LICENSE`）：
 
-本仓库及 Release 发布产物**均不包含任何 Sony 专有或受其版权保护的代码、固件二进制文件、`default.nab` 容器或原厂模型权重**。
-
-| Release 产物 | 格式与单文件体积 | 适用场景 |
+| Release 产物 | 格式与体积 | 适用场景 |
 |---|---:|---|
-| `FurNet-v5.0-{human,fursuit}-ilce7cr-v201-slot{12,13}.pt` | PyTorch FP32 (`~7.0 MB`) | 继续微调、扩展新识别题材、导出自定义分辨率 |
-| `FurNet-v5.0-{human,fursuit}-ilce7cr-v201-slot{12,13}.onnx` | 折叠后 FP32 ONNX (`~6.8 MB`) | 跨机型重编译（TIM-VX / Vivante Acuity）或其他 NPU（RKNN / TensorRT / NCNN / ORT） |
-| `FurNet-v5.0-{human,fursuit}-ilce7cr-v201-slot{12,13}.nb` | `VPMN v1.15` (`~1.44 MiB`) | 仅限 ILCE-7CR Ver. 2.01 和其他潜在适配机型回填（`hw_target = 0xd4`，人像槽位 `#12/#13`） |
-| `slot_07_v5_1.nb` / `slot_08_v5_1.nb`（`FurNet-Wild v5.1`） | `VPMN v1.15` (`1.80 / 2.36 MiB`) | 仅限 ILCE-7CR Ver. 2.01 和其他潜在适配机型回填（动物/鸟类槽位 `#07/#08`，较原厂双槽净减 `1.36 MiB`） |
-| `audit_report.json` + `SHA256SUMS.txt` | 审计报告与校验和 | 验证张量维度、`scale/zp`、`pool_size = 0x0`、`ocb_remap_op_clobbers = 0`、`<= 2 LSB` 对齐与文件完整性 |
-
-> **下载与选型速查**：前往 **[GitHub Releases（v5.0.0）](https://github.com/FlightDan/bionz-xr-better-af/releases/tag/v5.0.0)** 查看选型速查表并下载所需模型；下载后请按下方 **[4.2 适配机型的无密钥本地校验回填](#42-适配机型的无密钥本地校验回填)** 执行本地校验回填。
+| `FurNet-v5.0-{human,fursuit}-ilce7cr-v201-slot{12,13}.pt` | PyTorch FP32 (`~7.0 MB`) | 继续微调、扩展新题材、自定义分辨率 |
+| `FurNet-v5.0-{human,fursuit}-ilce7cr-v201-slot{12,13}.onnx` | 折叠 FP32 ONNX (`~6.8 MB`) | 跨机型重编译或其他 NPU（Acuity / RKNN / TensorRT / NCNN / ORT） |
+| `FurNet-v5.0-{human,fursuit}-ilce7cr-v201-slot{12,13}.nb` | `VPMN v1.15` (`~1.44 MiB`) | `ILCE-7CR Ver. 2.01` 及契约一致适配机型，人像/兽装槽位 `#12/#13` |
+| `slot_07_v5_1.nb` / `slot_08_v5_1.nb`（`FurNet-Wild v5.1`） | `VPMN v1.15` (`1.80 / 2.36 MiB`) | `ILCE-7CR Ver. 2.01` 及契约一致适配机型，动物/鸟类槽位 `#07/#08`（双槽较原厂缩减 `24.6%`） |
+| `audit_report.json` + `SHA256SUMS.txt` | 审计报告与校验和 | 核验张量契约、零片外溢出、寄存器清洗与文件完整性 |
 
 ### 4.2 适配机型的无密钥本地校验回填
 
-针对已完成全链路验证的 **Sony α7CR (`ILCE-7CR`) Ver. 2.01**（及其他量化契约完全一致的潜在适配机型），用户可使用纯 Python 标准库、无密钥工具 [tools/nab_tool.py](tools/nab_tool.py) 将从 **[GitHub Releases](https://github.com/FlightDan/bionz-xr-better-af/releases/latest)** 下载的 `.nb` 文件回填至本人合法持有设备提取的明文 `default.nab`。工具默认开启严格契约校验（核验张量维度、`scale/zp`、`hw_target = 0xd4`、`pool_size = 0x0` 及 `ocb_remap_op_clobbers = 0`），支持按需单独替换 `[12, 13]`（人像/兽装）、单独替换 `[7, 8]`（野生动物/鸟类），或以隔离方式四槽组合替换 `[7, 8, 12, 13]`（野生动物/鸟类模式下推荐机身识别目标选择 **`动物/鸟类`** 档以获得最广覆盖）：
+使用纯标准库无密钥工具 [tools/nab_tool.py](tools/nab_tool.py)，可将从 **[GitHub Releases](https://github.com/FlightDan/bionz-xr-better-af/releases/latest)** 下载的 `.nb` 文件校验并回填至本人设备提取的明文 `default.nab`（默认严格校验张量契约、零片外溢出与寄存器清洗；动物/鸟类模式建议机身选择 **`动物/鸟类`** 档）：
 
 ```bash
-# 示例 1：仅替换人像 / 兽装槽位 (#12 / #13；纯真人版本请改用 FurNet-v5.0-human-ilce7cr-v201-slot{12,13}.nb)
-python tools/nab_tool.py replace --stock default.nab --out custom_default.nab \
+# 示例 1：仅替换人像 / 兽装槽位 (#12 / #13；纯真人请改用 -human-)
+python tools/nab_tool.py replace --nab default.nab --out custom_default.nab \
   --slot 12=FurNet-v5.0-fursuit-ilce7cr-v201-slot12.nb \
   --slot 13=FurNet-v5.0-fursuit-ilce7cr-v201-slot13.nb
 
 # 示例 2：仅替换野生动物 / 鸟类槽位 (#07 / #08)
-python tools/nab_tool.py replace --stock default.nab --out custom_default.nab \
+python tools/nab_tool.py replace --nab default.nab --out custom_default.nab \
   --slot 7=slot_07_v5_1.nb \
   --slot 8=slot_08_v5_1.nb
 
-# 示例 3：四槽隔离组合替换 (#07 / #08 + #12 / #13)
-python tools/nab_tool.py replace --stock default.nab --out custom_default.nab \
+# 示例 3：四槽组合替换 (#07 / #08 + #12 / #13)
+python tools/nab_tool.py replace --nab default.nab --out custom_default.nab \
   --slot 7=slot_07_v5_1.nb --slot 8=slot_08_v5_1.nb \
   --slot 12=FurNet-v5.0-fursuit-ilce7cr-v201-slot12.nb \
   --slot 13=FurNet-v5.0-fursuit-ilce7cr-v201-slot13.nb
 ```
 
-> **实机操作前必读**：写入相机前请务必阅读 [docs/TECHNICAL_REFERENCE.md](docs/TECHNICAL_REFERENCE.md#6-与-a7cr-hybrid-firmware方法-b集成及实机安全规范)，完成全量只读备份、恢复 `default.nab` 原厂 inode 权限与属主（`0644 / 57285:1000`），并失效 WBI4 休眠镜像后拔电池 ≥ 60 秒冷启动。严禁将 `ILCE-7CR Ver. 2.01` 的 `.nb` 直接刷入其他机型或不同固件版本。
+> **实机操作前必读**：写入相机前请务必阅读 [docs/TECHNICAL_REFERENCE.md](docs/TECHNICAL_REFERENCE.md#6-与-a7cr-hybrid-firmware方法-b集成及实机安全规范)，完成全量只读备份、恢复 `default.nab` 原厂权限与属主（`0644 / 57285:1000`），并失效 WBI4 休眠镜像后拔电池 ≥ 60 秒冷启动。严禁将 `ILCE-7CR Ver. 2.01` 的 `.nb` 直接刷入其他机型或不同固件版本。
 
 ### 4.3 适配其他 BIONZ XR 机型或其他 NPU 平台
 
-不同 BIONZ XR 机型或固件版本可能具有不同的输入分辨率、`scale/zp`、Vivante `hw_target` PID 或 `VPMN` 版本。推荐按以下流程迁移：
-
-1. **检查目标机身契约**：先用纯标准库工具检查从目标机型自行提取的明文 `default.nab`，记录各槽位输入尺寸、`scale/zp`、`hw_target` 与 `VIP SRAM` 上限：
+1. **检查目标机身契约**：
    ```bash
    python tools/nab_tool.py inspect --nab /path/to/target_default.nab
    ```
-2. **导出折叠后的标准 FP32 ONNX**（`QARepVGG / DBB` 与 `BN` 全部无损融合并剥离蒸馏头，支持通过 `--width` / `--height` 指定任意 32 倍数分辨率）：
+2. **导出折叠后的标准 FP32 ONNX**：
    ```bash
    python tools/export_onnx.py \
      --ckpt FurNet-v5.0-human-ilce7cr-v201-slot12.pt \
      --out FurNet-v5.0-human-416x288.onnx \
      --slot 12
    ```
-3. **按目标契约重编译 NBG 并审计**：在 [fursuit_pose/schema.py](fursuit_pose/schema.py)（人像姿态）或 [wildlife_af/schema.py](wildlife_af/schema.py)（动物/鸟类）中登记目标机型的 `SlotSpec`，重新执行静态量化/导出与硬件审计：
+3. **按目标契约重编译并审计**（在 [fursuit_pose/schema.py](fursuit_pose/schema.py) 或 [wildlife_af/schema.py](wildlife_af/schema.py) 中登记目标 `SlotSpec`）：
    ```bash
-   python -m fursuit_pose.export_quant \
-     --ckpt FurNet-v5.0-human-ilce7cr-v201-slot12.pt --slots 12 --calib-dir ./calib --calib-count 32 --out-dir ./compiled
+   python -m fursuit_pose.export_v5 \
+     --ckpt FurNet-v5.0-human-ilce7cr-v201-slot12.pt \
+     --slot 12 --calib-dir ./calib --calib-count 32 \
+     --out-nb ./compiled/slot_12.nb
    python tools/preview_and_audit.py audit-nb \
-     --stock-nab /path/to/target_default.nab --slot 12 --nb ./compiled/slot_12.nb
+     --stock-nab /path/to/target_default.nab \
+     --slot 12=./compiled/slot_12.nb
    ```
 
 ### 4.4 基于 `FurNet` 继续微调
 
-如需针对特定主体（自定义角色、特定宠物或新遮挡场景）做增量微调，建议以纯真人底座 `FurNet-v5.0-human` 为起点（`fursuit_pose/train_v5.py`），或基于 `wildlife_af/`（`train_aed_v51.py` / `train_det.py`）扩展动物/鸟类槽位，并混入一定比例的常规正样本与纯净空景负样本防止遗忘：
+使用 [fursuit_pose/train_v5.py](fursuit_pose/train_v5.py)（人像/兽装）或 `wildlife_af/`（[train_aed_v51.py](wildlife_af/train_aed_v51.py) / [train_det.py](wildlife_af/train_det.py)）进行增量微调，建议混入常规正样本与纯净空景负样本防止遗忘：
 
 ```bash
-python -m fursuit_pose.train \
-  --init-from FurNet-v5.0-human-ilce7cr-v201-slot12.pt \
+python -m fursuit_pose.train_v5 \
   --coco-json /path/to/custom_merged.json \
   --image-dir /path/to/images \
-  --slot 12 --epochs 25 --batch-size 16 --lr 3e-4 \
-  --fg-aux-weight 0.25 --neg-peak-weight 0.20 --augment --ema --amp \
-  --out ./work/furnet_custom_s12.pt
+  --neg-dir /path/to/pure_negatives \
+  --slot 12 --epochs-main 12 --epochs-qat 4 \
+  --batch-size 16 --lr 4e-4 --no-dino \
+  --out-prefix ./work/furnet_custom_s12
 ```
+*(热启动可追加 `--init-from-v5 /path/to/pre_qat_best.pt`；启用 `DINOv2-Large` 蒸馏可去掉 `--no-dino` 并通过 `--dino-weights` 指定权重路径。)*
 
-更多实操与底层参考文档：
-- 完整本地环境搭建、训练参数与编译步骤：[HANDOFF.md](HANDOFF.md)
-- 17 槽位量化契约、片上 SRAM 公式与底层逆向档案：[docs/TECHNICAL_REFERENCE.md](docs/TECHNICAL_REFERENCE.md)
+更多文档：
+- 本地环境、训练参数与编译流程：[HANDOFF.md](HANDOFF.md)
+- 17 槽位量化契约、SRAM 公式与底层参考：[docs/TECHNICAL_REFERENCE.md](docs/TECHNICAL_REFERENCE.md)
 
 ### 4.5 Roadmap
 
-- [x] **原生动物 / 鸟类两阶段升级（`FurNet-Wild v5.1`，`#07 + #08`）**：已完成 `QARepVGG+DBB`、`DINOv2-L` MGD 蒸馏、反吸树枝合成、紧头 `TAL` 重训与实机 `VIP9000NANODI` 全链路验证。
-- [x] **`v5` 技术栈反哺人像与兽装槽位（`FurNet v5.0`，`#12 + #13`）**：已完成横竖屏双槽 `clean 1+2+3+4` 升级，竖屏 `#13` 眼部与遮挡兽装精度大幅跃升。
-- [ ] **更多原生识别品类扩展**：探索将 `v5` 编译与蒸馏管线扩展至昆虫、交通工具（汽车/火车/飞机）等其余原生槽位。
-- [ ] **全自动跨机身契约生成工具**：自动解析其他 BIONZ XR 机型的 `default.nab` 量化契约并一键生成对应 `SlotSpec` 与导出配置，进一步降低多机型适配门槛。
+- [x] **原生动物 / 鸟类两阶段升级（`FurNet-Wild v5.1`，`#07 + #08`）**
+- [x] **`v5` 技术栈反哺人像与兽装槽位（`FurNet v5.0`，`#12 + #13`）**
+- [ ] **更多原生识别品类扩展**：探索将 `v5` 训练方法论扩展至昆虫、交通工具（汽车/火车/飞机）等其余原生槽位。
+- [ ] **全自动跨机身契约生成工具**：自动解析其他 BIONZ XR 机型的 `default.nab` 量化契约并一键生成对应 `SlotSpec` 与导出配置。
 
 ---
 
 ## 5. 许可证与法律声明（License & Legal Notices）
 
-### 5.1 许可证（MITNC-1.0）
-
-本项目源码、文档、评测基准及自研 `FurNet` 模型权重采用 **[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)**（SPDX 标识：`LicenseRef-MITNC-1.0`）发布。
-
-- **说明**：`MITNC-1.0` 属于自定义源码可用协议（Source-Available，非 OSI 开源定义协议）；除协议第 2 条明示排除的实体（Anthropic, PBC 及其关联方与自动化采集/训练系统）外，向所有个人、科研机构与商业用户免费授予完整的 MIT 风格权限（含使用、复制、修改、合并、分发、再许可与商业使用），同时依据欧盟指令 `2019/790` 第 4(3) 条保留对被排除方的文本与数据挖掘（TDM）权利。完整条款请以根目录 [LICENSE](LICENSE) 为准。
-- **第三方依赖**：`TIM-VX`、`PyTorch`、`DINOv2`、`COCO` 等上游组件与公开数据集仍遵循其各自原始许可证，不受本协议重许可。
-
-### 5.2 商标声明（Trademarks）
-
-`Sony`、`索尼`、`α`、`Alpha`、`ILCE-7CR`、`BIONZ`、`BIONZ XR` 均为 Sony Group Corporation 及其关联公司的注册商标；`VeriSilicon`、`Vivante`、`TIM-VX` 为芯原微电子（VeriSilicon）的相关标识。本文档及代码注释中提及上述名称仅用于指名说明目标硬件兼容性（Nominative Fair Use），不代表任何官方认可、合作或背书。
-
-### 5.3 风险与免责声明（Disclaimer of Warranty & Liability）
-
-修改相机内部固件或 AI 模型字典文件属于高风险操作，可能导致**丧失官方保修资格、自动对焦异常、重要拍摄失误甚至设备无法启动（“变砖”）**。本项目及其全部文件按“原样（AS-IS）”提供，不附带任何明示或暗示的担保（包括适销性、特定用途适用性与不侵权担保）。在执行任何实机写入前，请务必完成机身原厂备份。
-
-一切使用、编译、刷写风险与后果均由使用者自行承担。
-
-### 5.4 知识产权与独立研发合规声明（Intellectual Property & Clean-Room Compliance）
-
-- **无原厂受保护资产**：本仓库及随附 GitHub Releases 发布产物均不包含、亦不分发任何由 Sony Group Corporation 及其关联公司（或任何上游芯片与软件供应商）享有著作权（版权）、商业秘密或其他知识产权的源代码、反编译/反汇编代码、固件映像或系统二进制文件（包括但不限于 `adam_app.bin`、`default.nab`、`*.rsc`）、原厂模型权重（原厂 `*.nb`），以及任何固件加解密密钥或规避技术保护措施（TPM）的绕过工具。
-- **独立实现与洁净训练来源**：本项目全部训练框架、图导出器与辅助脚本均由项目贡献者独立编写；`FurNet` 与 `FurNet-Wild` 系列模型架构与权重完全基于公开数据集（如 COCO `train2017`、公开野生动物/鸟类基准）及自有标注样本从零训练（From-Scratch），**未提取或复用任何原厂权重参数，亦未使用任何原厂模型输出进行知识蒸馏**。
-- **互操作性研究边界**：文档与代码中涉及的容器结构及张量量化契约（如分辨率、通道定义、`scale/zp` 与 `VPMN` 接口参数）仅限于实现软硬件互操作性（Interoperability）所必需的非受版权保护接口事实，符合适用法律关于兼容性研究的法定例外与合理使用原则。用户如需执行实机测试，须在遵守所在地法律法规的前提下，使用从本人合法持有的设备中自行提取的明文文件于本地完成校验与回填。
-
-### 5.5 致谢（Acknowledgments）
-
-- [VeriSilicon/TIM-VX](https://github.com/VeriSilicon/TIM-VX)（`v1.1.34`）：提供 `VIP9000NANODI_PID0XD4` OpenVX 图构建与 `VPMN v1.15` 编译器/仿真运行环境。
-- [COCO Dataset](https://cocodataset.org/)、`NABirds`、`CUB-200-2011`、`AnimalWeb`、`AP-10K` 与 `Birds-525`：提供公开人类姿态及跨物种野生动物/鸟类基准与训练集。
-- [Meta AI DINOv2](https://github.com/facebookresearch/dinov2)：提供训练期离线特征蒸馏教师模型（导出期完全剥离）。
-- [Wikimedia Commons](https://commons.wikimedia.org/) 摄影师与 CC 授权社区：为图 6 与图 8 的真实野生动物及自然遮挡实拍评测提供公开 CC 授权照片。
-- [fwtool.py](https://github.com/DavidBuchanan314/fwtool.py) 与 [Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE)：提供公开的相机容器结构研究参考（本仓库未集成其解密密钥）。
+- **许可证（MITNC-1.0）**：本项目源码、文档、评测基准及自研 `FurNet` 模型权重采用 **[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)**（`LicenseRef-MITNC-1.0`）发布。除协议第 2 条明示排除的实体（Anthropic, PBC 及其关联方与自动化采集/训练系统）外，向所有个人、科研机构与商业用户免费授予完整 MIT 风格权限，同时依据欧盟指令 `2019/790` 第 4(3) 条保留对被排除方的 TDM 权利；`TIM-VX`、`PyTorch`、`DINOv2`、`COCO` 等上游组件与公开数据集遵循其各自原许可证。
+- **商标声明**：`Sony`、`索尼`、`α`、`Alpha`、`ILCE-7CR`、`BIONZ`、`BIONZ XR` 为 Sony Group Corporation 及其关联公司注册商标；`VeriSilicon`、`Vivante`、`TIM-VX` 为芯原微电子相关标识，此处仅作硬件兼容性指名说明（Nominative Fair Use），不代表官方认可或背书。
+- **风险与免责声明**：修改相机内部固件或 AI 模型字典属于高风险操作，可能导致**丧失保修、对焦异常、拍摄失误甚至设备变砖**。本项目按“原样（AS-IS）”提供，不附带任何明示或暗示担保，实机写入前请务必完成原厂备份，一切风险由使用者自行承担。
+- **知识产权与洁净室合规**：本仓库及 Releases 不包含亦不分发任何 Sony 或上游厂商受版权/商业秘密保护的源代码、反汇编代码、固件映像、`default.nab`、`*.rsc`、原厂 `*.nb` 权重、加解密密钥或 TPM 绕过工具。全部训练代码与模型权重均为独立实现，基于公开数据集及自有标注从零训练，未复用原厂权重或以其输出作蒸馏；文档中的容器与量化契约信息仅限软硬件互操作性必需接口事实。
+- **致谢**：感谢 [VeriSilicon/TIM-VX](https://github.com/VeriSilicon/TIM-VX)（`v1.1.34`）、[COCO](https://cocodataset.org/) / `NABirds` / `CUB-200-2011` / `AnimalWeb` / `AP-10K` / `Birds-525`、[Meta AI DINOv2](https://github.com/facebookresearch/dinov2)、[Wikimedia Commons](https://commons.wikimedia.org/) CC 摄影师社区，以及 [fwtool.py](https://github.com/DavidBuchanan314/fwtool.py) 与 [Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE) 的公开容器结构研究（本仓库未集成解密密钥）。
