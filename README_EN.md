@@ -9,7 +9,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-B54D4D?style=flat-square" alt="License: MITNC-1.0" /></a>
 </p>
 
-**[简体中文](README.md)** · **[Benchmarks](#2-quantitative-benchmarks)** · **[Pose Wireframes](#23-human--fursuit-qualitative-comparisons)** · **[Wildlife AF](#24-wildlife--bird-two-stage-af-evaluation)** · **[Architecture](#3-architecture--training-pipeline)** · **[Usage & Fine-Tuning](#4-usage--fine-tuning)** · **[Local Repacking](#42-keyless-local-repacking-for-supported-cameras)** · **[Releases](https://github.com/FlightDan/bionz-xr-better-af/releases)** · **[Roadmap](#45-roadmap)**
+**[简体中文](README.md)** · **[Benchmarks](#2-quantitative-benchmarks)** · **[Wildlife AF](#24-wildlife--bird-two-stage-af-evaluation)** · **[Architecture](#3-architecture--training-pipeline)** · **[Usage](#4-usage--fine-tuning)** · **[Releases](https://github.com/FlightDan/bionz-xr-better-af/releases)** · **[Roadmap](#45-roadmap)**
 
 </div>
 

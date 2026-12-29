@@ -9,7 +9,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-B54D4D?style=flat-square" alt="License: MITNC-1.0" /></a>
 </p>
 
-**[English](README_EN.md)** · **[对比跑分](#2-对比跑分)** · **[人像/兽装线框](#23-人像与兽装定性线框对比)** · **[野生动物评测](#24-野生动物与鸟类两阶段评测)** · **[技术栈与架构](#3-技术栈与训练方法)** · **[使用与微调](#4-如何使用和继续微调)** · **[本地回填](#42-适配机型的无密钥本地校验回填)** · **[Releases](https://github.com/FlightDan/bionz-xr-better-af/releases)** · **[Roadmap](#45-roadmap)**
+**[English](README_EN.md)** · **[对比跑分](#2-对比跑分)** · **[野生动物评测](#24-野生动物与鸟类两阶段评测)** · **[技术栈与架构](#3-技术栈与训练方法)** · **[如何使用](#4-如何使用和继续微调)** · **[Releases](https://github.com/FlightDan/bionz-xr-better-af/releases)** · **[Roadmap](#45-roadmap)**
 
 </div>
 
