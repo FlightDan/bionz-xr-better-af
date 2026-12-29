@@ -40,9 +40,9 @@ sys.path.insert(0, str(REPO_ROOT))
 
 from fursuit_pose.timvx_bridge import (
     VSIMULATOR_CONFIG,
-    WSL_REPO,
     _use_wsl_bridge,
     _win_to_wsl_path,
+    get_wsl_repo,
     timvx_env,
 )
 from wildlife_af.schema import SLOT08_SCALES, SLOT08_SPEC
@@ -162,9 +162,10 @@ def _run_batch_chunk(
             wsl_run_dir = _win_to_wsl_path(run_dir)
             wsl_nb = _win_to_wsl_path(nb_path)
             wsl_stage = f"/tmp/a7cr_p4_{run_tag}"
-            sdk = f"{WSL_REPO}/third_party/TIM-VX/prebuilt-sdk/x86_64_linux"
-            ld_lib = f"{WSL_REPO}/third_party/TIM-VX/build/install/lib:{sdk}/lib"
-            bin_path = f"{WSL_REPO}/bin/nbg_runner"
+            wsl_repo = get_wsl_repo()
+            sdk = f"{wsl_repo}/third_party/TIM-VX/prebuilt-sdk/x86_64_linux"
+            ld_lib = f"{wsl_repo}/third_party/TIM-VX/build/install/lib:{sdk}/lib"
+            bin_path = f"{wsl_repo}/bin/nbg_runner"
             tsv_abs = "\n".join(
                 "\t".join(f"{wsl_stage}/{c}" for c in line.split("\t"))
                 for line in tsv_lines

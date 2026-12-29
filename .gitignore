@@ -68,7 +68,7 @@ Thumbs.db
 .idea/
 .swarm/
 
-# Allow tracked documentation figures
+# Allow tracked documentation figures, while ignoring local draft assets
 !docs/assets/*.png
 !docs/assets/*.svg
 docs/assets/benchmark_v4_1.png

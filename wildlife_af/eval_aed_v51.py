@@ -5,7 +5,7 @@
 Features:
   1. Decoders:
        - `decode_argmax_4px`:                exact 4px quantized grid peak `(4*ix+2.5, 4*iy+2.5)`
-       - `decode_soft5x5`:                   exact match to `work/phase3/eval_s07_v5.py:decode_hm_ch`
+       - `decode_soft5x5`:                   5x5 local soft centroid around argmax peak
        - `decode_subpixel_taylor_soft5x5`:   `0.5 * taylor3x3 + 0.5 * soft5x5` (log-space DARK/Taylor)
   2. Cache Reuse & Safe Coexistence:
        - Reuses `work/phase3/train_run/eval_cache_{stock,v5}_660.npz` (zero re-run on 660 items).
@@ -38,7 +38,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from fursuit_pose.timvx_bridge import _win_to_wsl_path
+from fursuit_pose.timvx_bridge import run_nbg_batch
 from wildlife_af.schema import SLOT07_HM_OFFSET, SLOT07_SPEC, SLOT07_STRIDE
 
 CLS_NAMES = ("bg", "mam", "brd")
@@ -84,72 +84,23 @@ def run_nbg_batch_v51(
     shards: int = 3,
     tag: str = "v51_eval",
 ) -> list[list[np.ndarray]]:
-    """Run NCHW uint8 stimuli through WSL2 nbg_runner --batch with shards <= 3."""
+    """Run NCHW uint8 stimuli through nbg_runner --batch with shards <= 3 via shared timvx_bridge."""
     if not tag.startswith("v51_"):
         tag = f"v51_{tag}"
     if "btw_stk08" in tag:
         raise ValueError("Refusing unsafe /tmp prefix")
-    n_items = len(stimuli_u8)
-    n_shards = max(1, min(3, int(shards), n_items))
-
-    def _run_shard(sid: int, idxs: list[int]) -> tuple[list[int], list[list[np.ndarray]]]:
-        tmp_base = REPO_ROOT / "work" / ".tmp_timvx"
-        tmp_base.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=str(tmp_base)) as td:
-            td_path = Path(td)
-            in_names: list[str] = []
-            out_paths: list[list[Path]] = []
-            for li, gi in enumerate(idxs):
-                ip = td_path / f"in_{li:04d}.bin"
-                np.ascontiguousarray(stimuli_u8[gi], dtype=np.uint8).tofile(ip)
-                in_names.append(ip.name)
-                out_paths.append([td_path / f"out_{li:04d}_{k}.bin" for k in range(len(output_shapes))])
-            wsl_stage = f"/tmp/{tag}_{os.getpid()}_{int(time.time() * 1000)}_{sid}"
-            wsl_td = _win_to_wsl_path(td_path)
-            wsl_nb = _win_to_wsl_path(nb_path)
-            sdk = "/home/cmtfly/a7cr-fursuit-af/third_party/TIM-VX/prebuilt-sdk/x86_64_linux"
-            ld_lib = f"/home/cmtfly/a7cr-fursuit-af/third_party/TIM-VX/build/install/lib:{sdk}/lib"
-            bin_path = "/home/cmtfly/a7cr-fursuit-af/bin/nbg_runner"
-            tsv_lines = [
-                "\t".join([f"{wsl_stage}/{in_names[li]}"] + [f"{wsl_stage}/{p.name}" for p in ops])
-                for li, ops in enumerate(out_paths)
-            ]
-            (td_path / "batch.tsv").write_bytes(("\n".join(tsv_lines) + "\n").encode("ascii"))
-            cmd = (
-                f"set -e; mkdir -p {wsl_stage}; "
-                f"cp {wsl_nb} {wsl_stage}/model.nb; "
-                f"cp {wsl_td}/in_*.bin {wsl_td}/batch.tsv {wsl_stage}/; "
-                f"VIVANTE_SDK_DIR={sdk} VSIMULATOR_CONFIG=VIP9000NANODI_PID0XD4 "
-                f"LD_LIBRARY_PATH={ld_lib} {bin_path} --nb {wsl_stage}/model.nb --batch {wsl_stage}/batch.tsv; "
-                f"cp {wsl_stage}/out_*.bin {wsl_td}/; rm -rf {wsl_stage}"
-            )
-            proc = subprocess.run(["wsl", "-e", "bash", "-lc", cmd], capture_output=True, text=True)
-            if proc.returncode != 0:
-                raise RuntimeError(f"WSL2 nbg_runner failed (shard {sid}):\n{proc.stdout}\n{proc.stderr}")
-            rows = [
-                [np.fromfile(p, dtype=np.uint8).reshape(sh) for p, sh in zip(ops, output_shapes)]
-                for ops in out_paths
-            ]
-            return idxs, rows
-
-    buckets: list[list[int]] = [[] for _ in range(n_shards)]
-    for i in range(n_items):
-        buckets[i % n_shards].append(i)
-    out_all: list[list[np.ndarray] | None] = [None] * n_items
-    if n_shards == 1:
-        _, rows = _run_shard(0, buckets[0])
-        return rows
-    with ThreadPoolExecutor(max_workers=n_shards) as ex:
-        futs = [ex.submit(_run_shard, sid, idxs) for sid, idxs in enumerate(buckets) if idxs]
-        for fut in futs:
-            idxs, rows = fut.result()
-            for gi, r in zip(idxs, rows):
-                out_all[gi] = r
-    return [r for r in out_all if r is not None]
+    return run_nbg_batch(
+        nb_path,
+        stimuli_u8,
+        output_shapes,
+        shards=shards,
+        max_shards=3,
+        tag=tag,
+    )
 
 
 # ---------------------------------------------------------------------------
-# Decoders: argmax_4px, soft5x5 (eval_s07_v5.py), and taylor_soft5x5
+# Decoders: argmax_4px, soft5x5, and taylor_soft5x5
 # ---------------------------------------------------------------------------
 
 
@@ -166,7 +117,7 @@ def decode_argmax_4px(hm_u8_2d: np.ndarray) -> tuple[float, float, float, int]:
 
 
 def decode_soft5x5(hm_u8_2d: np.ndarray) -> tuple[float, float, float, int]:
-    """Exact match to `work/phase3/eval_s07_v5.py:decode_hm_ch` (5x5 soft centroid)."""
+    """Decode 32x32 uint8 heatmap via local 5x5 soft centroid around argmax peak."""
     hm = np.asarray(hm_u8_2d).reshape(32, 32)
     hm_scale = float(SLOT07_SPEC.out_tensors[1].scale)
     peak_idx = int(np.argmax(hm))
@@ -236,7 +187,7 @@ DECODERS: dict[str, Callable[[np.ndarray], tuple[float, float, float, int]]] = {
 
 
 # ---------------------------------------------------------------------------
-# Dataset Loaders (reusing exact eval_s07_v5.py 660 ordering!)
+# Self-Contained Dataset Loaders (canonical 660-item & exotic-macro ordering)
 # ---------------------------------------------------------------------------
 
 
@@ -287,15 +238,203 @@ def load_exotic_macro_items(manifest_path: Path) -> list[dict[str, Any]]:
     return items
 
 
-def load_660_items(stim_dir: Path, manifest_val: Path, twig_dir: Path) -> list[dict[str, Any]]:
-    """Exact reproduction of `work/phase3/eval_s07_v5.py` 660-item ordering (matches NPZ caches!)."""
-    p3_dir = str(REPO_ROOT / "work" / "phase3")
-    if p3_dir not in sys.path:
-        sys.path.insert(0, p3_dir)
-    import eval_s07_v5 as ev5  # read-only import!
+def _composite_twig_crossing_eye(
+    img_rgb_128: np.ndarray,
+    kpts_128: np.ndarray,
+    twig_paths: list[Path],
+    rng: random.Random,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Composite 1-2 realistic RGBA foreground twigs grazing near/across visible eye(s)."""
+    canvas = img_rgb_128.astype(np.float32).copy()
+    k_out = kpts_128.copy()
+    vis_idxs = [c for c in (0, 1) if kpts_128[c, 2] > 0.5]
+    if not vis_idxs:
+        vis_idxs = [c for c in (0, 1, 2) if kpts_128[c, 2] > 0.5]
+    if not vis_idxs or not twig_paths:
+        return img_rgb_128.copy(), k_out
 
-    p1_items = ev5.load_phase1_items(stim_dir)
-    val_clean, val_twig, val_neg = ev5.load_val_items(
+    target_c = rng.choice(vis_idxs)
+    tx, ty = float(kpts_128[target_c, 0]), float(kpts_128[target_c, 1])
+
+    best_img = None
+    for _ in range(8):
+        tp = rng.choice(twig_paths)
+        patch = Image.open(tp).convert("RGBA").resize((128, 128), Image.Resampling.BILINEAR)
+        ang = rng.uniform(0.0, 360.0)
+        sc = rng.uniform(0.85, 1.35)
+        patch_np = np.asarray(patch, dtype=np.float32)
+        m_rot = cv2.getRotationMatrix2D((64.0, 64.0), ang, sc)
+        ox = tx - 64.0 + rng.uniform(-6.0, 6.0)
+        oy = ty - 64.0 + rng.uniform(-6.0, 6.0)
+        m_rot[0, 2] += ox
+        m_rot[1, 2] += oy
+        warped = cv2.warpAffine(
+            patch_np, m_rot, (128, 128),
+            flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0, 0),
+        )
+        alpha = warped[:, :, 3] / 255.0
+        yy, xx = np.ogrid[:128, :128]
+        disk = (xx - tx) ** 2 + (yy - ty) ** 2 <= 4.0 ** 2
+        occ_frac = float(alpha[disk].mean()) if disk.any() else 0.0
+        if 0.08 <= occ_frac <= 0.72:
+            rgb = np.clip(warped[:, :, :3] * rng.uniform(0.75, 1.15), 0.0, 255.0)
+            a3 = alpha[:, :, None]
+            best_img = np.clip(canvas * (1.0 - a3) + rgb * a3, 0.0, 255.0).astype(np.uint8)
+            break
+
+    if best_img is None:
+        yy, xx = np.meshgrid(np.arange(128, dtype=np.float32), np.arange(128, dtype=np.float32), indexing="ij")
+        ang = rng.uniform(0.3, 2.8)
+        dist = np.abs((xx - tx) * np.cos(ang) + (yy - ty) * np.sin(ang) - rng.uniform(-2.5, 2.5))
+        a = np.clip(1.0 - (dist - 1.2) / 0.8, 0.0, 1.0)[:, :, None]
+        col = np.array([58.0, 44.0, 32.0], dtype=np.float32).reshape(1, 1, 3)
+        best_img = np.clip(canvas * (1.0 - a) + col * a, 0.0, 255.0).astype(np.uint8)
+
+    return best_img, k_out
+
+
+def load_phase1_items(stim_dir: Path) -> list[dict[str, Any]]:
+    manifest = json.loads((stim_dir / "manifest.json").read_text(encoding="utf-8"))
+    items: list[dict[str, Any]] = []
+    for entry in manifest["stimuli"]:
+        im = np.asarray(Image.open(stim_dir / entry["file"]).convert("RGB"), dtype=np.uint8)
+        kpts = np.zeros((3, 3), dtype=np.float32)
+        eyes = entry.get("eyes", {})
+        if "anatomical_right" in eyes and eyes["anatomical_right"] is not None:
+            kpts[0] = [eyes["anatomical_right"][0], eyes["anatomical_right"][1], 1.0]
+        if "anatomical_left" in eyes and eyes["anatomical_left"] is not None:
+            kpts[1] = [eyes["anatomical_left"][0], eyes["anatomical_left"][1], 1.0]
+        if entry.get("nose_beak") is not None:
+            kpts[2] = [entry["nose_beak"][0], entry["nose_beak"][1], 1.0]
+        grp = entry["group"]
+        if grp == "negative":
+            cls_lbl, is_neg = 0, 1
+        elif grp == "human":
+            cls_lbl, is_neg = -1, 0
+        elif entry["cat_id"] == 16:
+            cls_lbl, is_neg = 2, 0
+        else:
+            cls_lbl, is_neg = 1, 0
+        items.append(
+            {
+                "name": entry["name"],
+                "subset": f"p1_{grp}",
+                "occlusion": entry.get("occlusion", "clean"),
+                "img_hwc": im,
+                "kpts_128": kpts,
+                "cls_label": cls_lbl,
+                "is_neg": is_neg,
+            }
+        )
+    return items
+
+
+def load_val_items(
+    manifest_val: Path,
+    twig_dir: Path,
+    *,
+    n_bird: int = 160,
+    n_mammal: int = 160,
+    n_neg: int = 160,
+    seed: int = 2026,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    rows = [json.loads(ln) for ln in manifest_val.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    rng = random.Random(seed)
+    birds, mammals, negs = [], [], []
+    for r in rows:
+        is_neg = int(r.get("is_neg", 0)) == 1
+        cls_lbl = int(r.get("cls_label", r.get("cls", 0)))
+        if is_neg or cls_lbl == 0:
+            negs.append(r)
+        elif cls_lbl == 2:
+            birds.append(r)
+        elif cls_lbl == 1:
+            mammals.append(r)
+    rng.shuffle(birds)
+    rng.shuffle(mammals)
+    rng.shuffle(negs)
+
+    sel_pos = birds[:n_bird] + mammals[:n_mammal]
+    sel_neg = negs[:n_neg]
+    twig_paths = sorted(twig_dir.glob("*.png")) if twig_dir.is_dir() else []
+
+    def _load_crop_128(r: dict[str, Any]) -> tuple[np.ndarray, np.ndarray]:
+        p = Path(r.get("path") or r.get("file") or r.get("crop_path"))
+        if not p.is_absolute():
+            p = manifest_val.parent / p
+        im = Image.open(p).convert("RGB")
+        w, h = im.size
+        k_raw = r.get("kpts_256") or r.get("kpts") or r.get("keypoints") or [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
+        k_arr = np.asarray(k_raw, dtype=np.float32).reshape(3, 3).copy()
+        if w == 256 and h == 256:
+            half = 0.62 * 128.0
+            c0 = int(round(128.0 - half))
+            c1 = int(round(128.0 + half))
+            span = float(c1 - c0)
+            im = im.crop((c0, c0, c1, c1)).resize((128, 128), Image.Resampling.BILINEAR)
+            k_arr[:, 0] = (k_arr[:, 0] - float(c0)) * (128.0 / span)
+            k_arr[:, 1] = (k_arr[:, 1] - float(c0)) * (128.0 / span)
+        else:
+            sx, sy = 128.0 / float(w), 128.0 / float(h)
+            im = im.resize((128, 128), Image.Resampling.BILINEAR)
+            k_arr[:, 0] *= sx
+            k_arr[:, 1] *= sy
+        oob = (k_arr[:, 0] < 0) | (k_arr[:, 0] >= 128) | (k_arr[:, 1] < 0) | (k_arr[:, 1] >= 128)
+        k_arr[oob, 2] = 0.0
+        return np.asarray(im, dtype=np.uint8), k_arr
+
+    clean_items: list[dict[str, Any]] = []
+    twig_items: list[dict[str, Any]] = []
+    for idx, r in enumerate(sel_pos):
+        im128, k128 = _load_crop_128(r)
+        cls_lbl = int(r.get("cls_label", r.get("cls", 0)))
+        nm = r.get("id") or r.get("name") or f"val_{idx:04d}"
+        clean_items.append(
+            {
+                "name": f"{nm}",
+                "subset": "val_bird_clean" if cls_lbl == 2 else "val_mam_clean",
+                "occlusion": "clean",
+                "img_hwc": im128,
+                "kpts_128": k128,
+                "cls_label": cls_lbl,
+                "is_neg": 0,
+            }
+        )
+        im_occ, k_occ = _composite_twig_crossing_eye(im128, k128, twig_paths, rng)
+        twig_items.append(
+            {
+                "name": f"{nm}_twig",
+                "subset": "val_bird_twig" if cls_lbl == 2 else "val_mam_twig",
+                "occlusion": "twig_rgba",
+                "img_hwc": im_occ,
+                "kpts_128": k_occ,
+                "cls_label": cls_lbl,
+                "is_neg": 0,
+            }
+        )
+
+    neg_items: list[dict[str, Any]] = []
+    for idx, r in enumerate(sel_neg):
+        im128, _ = _load_crop_128(r)
+        nm = r.get("id") or r.get("name") or f"val_neg_{idx:04d}"
+        neg_items.append(
+            {
+                "name": f"{nm}",
+                "subset": "val_hard_neg",
+                "occlusion": "clean",
+                "img_hwc": im128,
+                "kpts_128": np.zeros((3, 3), dtype=np.float32),
+                "cls_label": 0,
+                "is_neg": 1,
+            }
+        )
+    return clean_items, twig_items, neg_items
+
+
+def load_660_items(stim_dir: Path, manifest_val: Path, twig_dir: Path) -> list[dict[str, Any]]:
+    """Self-contained 660-item evaluation loader (Phase 1 stimuli + clean/twig/neg val splits)."""
+    p1_items = load_phase1_items(stim_dir)
+    val_clean, val_twig, val_neg = load_val_items(
         manifest_val, twig_dir, n_bird=150, n_mammal=150, n_neg=150, seed=2026
     )
     vt_birds = [it for it in val_twig if it["subset"] == "val_bird_twig"][:75]
@@ -737,17 +876,22 @@ def main() -> int:
     inputs_660 = [np.transpose(it["img_hwc"], (2, 0, 1)).copy() for it in all_660]
     out_shapes = SLOT07_SPEC.output_shapes_nchw
 
-    # Reuse existing v5.0 caches on 660 items!
-    stk_c = Path(args.cache_dir_v50) / "eval_cache_stock_660.npz"
-    v50_c = Path(args.cache_dir_v50) / "eval_cache_v5_660.npz"
-    assert stk_c.is_file(), f"Missing {stk_c}"
-    assert v50_c.is_file(), f"Missing {v50_c}"
-    outs_660: dict[str, list[list[np.ndarray]]] = {
-        "stock": _load_npz(stk_c),
-        "v5.0": _load_npz(v50_c),
-    }
-    models = ["stock", "v5.0"]
-    print(f"[eval] Reused stock & v5.0 660-item caches from {args.cache_dir_v50}")
+    # Reuse existing caches when present, otherwise execute available .nb models cleanly
+    outs_660: dict[str, list[list[np.ndarray]]] = {}
+    models: list[str] = []
+    for m_name, cache_path, nb_arg in (
+        ("stock", Path(args.cache_dir_v50) / "eval_cache_stock_660.npz", args.stock_nb),
+        ("v5.0", Path(args.cache_dir_v50) / "eval_cache_v5_660.npz", args.v50_nb),
+    ):
+        if cache_path.is_file():
+            outs_660[m_name] = _load_npz(cache_path)
+            models.append(m_name)
+            print(f"[eval] Reused {m_name} 660-item cache from {cache_path}")
+        elif nb_arg and Path(nb_arg).is_file():
+            print(f"[eval] Running {m_name} on 660 items ({shards} shards)...")
+            outs_660[m_name] = run_nbg_batch_v51(Path(nb_arg), inputs_660, out_shapes, shards=shards, tag=f"v51_{m_name.replace('.', '')}660")
+            _save_npz(cache_dir / f"eval_cache_{m_name.replace('.', '')}_660.npz", outs_660[m_name])
+            models.append(m_name)
 
     if args.v51_nb and Path(args.v51_nb).is_file():
         v51_nb = Path(args.v51_nb)
@@ -760,6 +904,8 @@ def main() -> int:
             outs_660["v5.1"] = run_nbg_batch_v51(v51_nb, inputs_660, out_shapes, shards=shards, tag="v51_eval660")
             _save_npz(v51_c, outs_660["v5.1"])
         models.append("v5.1")
+    if not models:
+        raise SystemExit("No model caches or .nb binaries found to evaluate (provide --v51-nb / --stock-nb / --v50-nb).")
 
     # Optional exotic macro set (120 items) -> ALL available models
     exo_items = load_exotic_macro_items(Path(args.manifest_exotic))

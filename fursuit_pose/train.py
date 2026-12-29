@@ -409,7 +409,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--coco-json", help="COCO-format keypoints JSON (human + fursuit annotations)")
     ap.add_argument("--image-dir", help="Image root directory matching COCO file_name entries")
-    ap.add_argument("--teacher-dir", help="Optional directory of teacher .npz files from distill_teacher.py")
+    ap.add_argument("--teacher-dir", help="Optional directory of precomputed soft-label .npz targets (unused by official FurNet releases)")
     ap.add_argument("--neg-dir", help="Optional directory of negative/background images")
     ap.add_argument("--neg-list-json", default="", help="Optional JSON list of image paths to use as negative/background samples")
     ap.add_argument("--coco-neg-count", type=int, default=0, help="Sample person-free images from --coco-json as negatives")

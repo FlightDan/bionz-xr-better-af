@@ -508,16 +508,22 @@ def validate_replacement_contract(model_id: int, stock: dict, cand: dict) -> Non
             f"Slot #{model_id}: unsupported VPMN version {cand['version']:#x} "
             f"(expected one of {[hex(v) for v in SUPPORTED_VPMN_VERSIONS]})"
         )
-    if cand["hw_target"] != EXPECTED_HW_TARGET:
+    expected_hw = int(stock.get("hw_target", EXPECTED_HW_TARGET))
+    if cand["hw_target"] != expected_hw:
         raise ValueError(
-            f"Slot #{model_id}: hw_target mismatch {cand['hw_target']:#x} != {EXPECTED_HW_TARGET:#x}"
+            f"Slot #{model_id}: hw_target mismatch {cand['hw_target']:#x} != {expected_hw:#x}"
         )
-    if cand["core_count"] != 1:
-        raise ValueError(f"Slot #{model_id}: multi-core VIP not supported (core_count={cand['core_count']})")
-    if cand["axi_sram_size"] > MAX_AXI_SRAM:
-        raise ValueError(f"Slot #{model_id}: axi_sram_size {cand['axi_sram_size']:#x} > {MAX_AXI_SRAM:#x}")
-    if cand["vip_sram_size"] > MAX_VIP_SRAM:
-        raise ValueError(f"Slot #{model_id}: vip_sram_size {cand['vip_sram_size']:#x} > {MAX_VIP_SRAM:#x}")
+    expected_cores = int(stock.get("core_count", 1))
+    if cand["core_count"] != expected_cores:
+        raise ValueError(
+            f"Slot #{model_id}: core_count mismatch {cand['core_count']} != {expected_cores}"
+        )
+    max_axi = max(MAX_AXI_SRAM, int(stock.get("axi_sram_size", 0)))
+    max_vip = max(MAX_VIP_SRAM, int(stock.get("vip_sram_size", 0)))
+    if cand["axi_sram_size"] > max_axi:
+        raise ValueError(f"Slot #{model_id}: axi_sram_size {cand['axi_sram_size']:#x} > {max_axi:#x}")
+    if cand["vip_sram_size"] > max_vip:
+        raise ValueError(f"Slot #{model_id}: vip_sram_size {cand['vip_sram_size']:#x} > {max_vip:#x}")
     if cand.get("ocb_remap_op_clobbers", 0) > 0:
         raise ValueError(
             f"Slot #{model_id}: rejected {cand['ocb_remap_op_clobbers']} non-init GL.OCB_REMAP "
@@ -793,7 +799,7 @@ def main() -> int:
     p_unp.set_defaults(func=cmd_unpack)
 
     p_rep = sub.add_parser("replace", help="Replace slot(s) inside default.nab")
-    p_rep.add_argument("--nab", required=True, help="Input stock default.nab")
+    p_rep.add_argument("--nab", "--stock", dest="nab", required=True, help="Input stock default.nab")
     p_rep.add_argument("--slot", action="append", help="Replacement in form ID=PATH (repeatable)")
     p_rep.add_argument("--out", required=True, help="Output custom default.nab path")
     p_rep.add_argument("--no-strict", action="store_true", help="Skip strict tensor contract validation")

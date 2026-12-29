@@ -42,6 +42,8 @@ from wildlife_af.dataset_aed import (
 )
 from wildlife_af.schema import SLOT08_SPEC
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
 MAX_BOXES: int = 40
 MAX_IGNORE: int = 32
 DEFAULT_CANVAS_SIZE: int = 640
@@ -1228,10 +1230,10 @@ def _render_s08_qa(records: list[dict[str, Any]], out_root: Path, qa_path: Path)
 
 def build_s08_dataset(
     *,
-    raw_dir: Path = Path(r"e:\a7cr\work\datasets\_raw"),
-    coco_root: Path = Path(r"e:\a7cr\work\coco"),
-    out_root: Path = Path(r"e:\a7cr\work\datasets\wildlife_s08"),
-    qa_out: Path = Path(r"e:\a7cr\work\phase5\s08_dataset_qa.png"),
+    raw_dir: Path = REPO_ROOT / "work" / "datasets" / "_raw",
+    coco_root: Path = REPO_ROOT / "work" / "coco",
+    out_root: Path = REPO_ROOT / "work" / "datasets" / "wildlife_s08",
+    qa_out: Path = REPO_ROOT / "work" / "phase5" / "s08_dataset_qa.png",
     workers: int = 5,
     neg_train_target: int = 6000,
     neg_val_target: int = 640,
@@ -1352,10 +1354,10 @@ def build_s08_dataset(
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--build", action="store_true")
-    ap.add_argument("--raw-dir", default=r"e:\a7cr\work\datasets\_raw")
-    ap.add_argument("--coco-root", default=r"e:\a7cr\work\coco")
-    ap.add_argument("--out-root", default=r"e:\a7cr\work\datasets\wildlife_s08")
-    ap.add_argument("--qa-out", default=r"e:\a7cr\work\phase5\s08_dataset_qa.png")
+    ap.add_argument("--raw-dir", default=str(REPO_ROOT / "work" / "datasets" / "_raw"))
+    ap.add_argument("--coco-root", default=str(REPO_ROOT / "work" / "coco"))
+    ap.add_argument("--out-root", default=str(REPO_ROOT / "work" / "datasets" / "wildlife_s08"))
+    ap.add_argument("--qa-out", default=str(REPO_ROOT / "work" / "phase5" / "s08_dataset_qa.png"))
     ap.add_argument("--workers", type=int, default=5)
     ap.add_argument("--neg-train", type=int, default=6000)
     ap.add_argument("--neg-val", type=int, default=640)

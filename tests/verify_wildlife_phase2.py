@@ -21,7 +21,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from fursuit_pose.timvx_bridge import WSL_REPO, _win_to_wsl_path, inspect_nbg
+from fursuit_pose.timvx_bridge import inspect_nbg, run_nbg_batch
 from tools.nab_tool import parse_nab, sha256_bytes, validate_replacement_contract
 from wildlife_af.blocks import (
     IMAGENET_MEAN,
@@ -45,85 +45,8 @@ def _run_batch_nbg(
     output_shapes: list[tuple[int, ...]],
     shards: int = 4,
 ) -> list[list[np.ndarray]]:
-    """Run stimuli across parallel WSL2 nbg_runner --batch shards staged in /tmp ext4."""
-    from concurrent.futures import ThreadPoolExecutor
-
-    n_items = len(stimuli_u8)
-    n_shards = max(1, min(shards, n_items))
-    if n_shards == 1:
-        return _run_batch_nbg_single(nb_path, stimuli_u8, output_shapes, shard_id=0)
-
-    buckets: list[list[int]] = [[] for _ in range(n_shards)]
-    for i in range(n_items):
-        buckets[i % n_shards].append(i)
-
-    def _worker(sid: int, idxs: list[int]) -> tuple[list[int], list[list[np.ndarray]]]:
-        sub_inputs = [stimuli_u8[i] for i in idxs]
-        return idxs, _run_batch_nbg_single(nb_path, sub_inputs, output_shapes, shard_id=sid)
-
-    out_all: list[list[np.ndarray] | None] = [None] * n_items
-    with ThreadPoolExecutor(max_workers=n_shards) as ex:
-        futs = [ex.submit(_worker, sid, idxs) for sid, idxs in enumerate(buckets) if idxs]
-        for fut in futs:
-            idxs, rows = fut.result()
-            for i, row in zip(idxs, rows):
-                out_all[i] = row
-    return [r for r in out_all if r is not None]
-
-
-def _run_batch_nbg_single(
-    nb_path: Path,
-    stimuli_u8: list[np.ndarray],
-    output_shapes: list[tuple[int, ...]],
-    shard_id: int = 0,
-) -> list[list[np.ndarray]]:
-    """Run one shard in a single WSL2 nbg_runner --batch invocation staged in /tmp ext4."""
-    tmp_base = REPO_ROOT / "work" / ".tmp_timvx"
-    tmp_base.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=str(tmp_base)) as td:
-        td_path = Path(td)
-        in_files: list[str] = []
-        out_files_per_item: list[list[Path]] = []
-        for idx, arr in enumerate(stimuli_u8):
-            ip = td_path / f"in_{idx:02d}.bin"
-            np.ascontiguousarray(arr, dtype=np.uint8).tofile(ip)
-            in_files.append(ip.name)
-            outs = [td_path / f"out_{idx:02d}_{k}.bin" for k in range(len(output_shapes))]
-            out_files_per_item.append(outs)
-
-        wsl_stage = f"/tmp/aed_p2_smoke_{int(time.time() * 1000)}_{shard_id}"
-        wsl_td = _win_to_wsl_path(td_path)
-        wsl_nb = _win_to_wsl_path(nb_path)
-        sdk = f"{WSL_REPO}/third_party/TIM-VX/prebuilt-sdk/x86_64_linux"
-        ld_lib = f"{WSL_REPO}/third_party/TIM-VX/build/install/lib:{sdk}/lib"
-        bin_path = f"{WSL_REPO}/bin/nbg_runner"
-
-        tsv_lines: list[str] = []
-        for idx, outs in enumerate(out_files_per_item):
-            cols = [f"{wsl_stage}/{in_files[idx]}"] + [f"{wsl_stage}/{p.name}" for p in outs]
-            tsv_lines.append("\t".join(cols))
-        tsv_path = td_path / "batch.tsv"
-        tsv_path.write_bytes(("\n".join(tsv_lines) + "\n").encode("ascii"))
-
-        cmd = (
-            f"set -e; mkdir -p {wsl_stage}; "
-            f"cp {wsl_nb} {wsl_stage}/model.nb; "
-            f"cp {wsl_td}/in_*.bin {wsl_td}/batch.tsv {wsl_stage}/; "
-            f"VIVANTE_SDK_DIR={sdk} VSIMULATOR_CONFIG=VIP9000NANODI_PID0XD4 "
-            f"LD_LIBRARY_PATH={ld_lib} "
-            f"{bin_path} --nb {wsl_stage}/model.nb --batch {wsl_stage}/batch.tsv; "
-            f"cp {wsl_stage}/out_*.bin {wsl_td}/; "
-            f"rm -rf {wsl_stage}"
-        )
-        proc = subprocess.run(["wsl", "-e", "bash", "-lc", cmd], capture_output=True, text=True)
-        if proc.returncode != 0:
-            raise RuntimeError(f"WSL2 batch nbg_runner failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
-
-        results: list[list[np.ndarray]] = []
-        for outs in out_files_per_item:
-            row = [np.fromfile(p, dtype=np.uint8).reshape(sh) for p, sh in zip(outs, output_shapes)]
-            results.append(row)
-        return results
+    """Run stimuli across parallel nbg_runner --batch shards via shared timvx_bridge."""
+    return run_nbg_batch(nb_path, stimuli_u8, output_shapes, shards=shards, tag="aed_p2_smoke")
 
 
 def _select_16_stimuli(stim_dir: Path) -> list[tuple[str, np.ndarray]]:

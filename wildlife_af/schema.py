@@ -158,7 +158,7 @@ SLOT07_SPEC = SlotContract(
 # Slot #08: Multi-Scale Animal/Bird Detector (320x320 NCHW -> 21 outputs)
 # Stock SHA-256: 28782d52ac73d7a537a2576bd8f9e4e6b5f7ccd23a420093e1a1a14b556d06f9
 # Hardware: VPMN v1.15, hw_target=0xd4, core=1, pool_size=0x0, axi=0xfff00, vip=0x200000
-# Note: Color order ("RGB") is preliminary pending full Phase 4 anchor/bbox decode.
+# Note: RGB color order and all 36 (scale, anchor) priors empirically verified in Phase 4.
 # ---------------------------------------------------------------------------
 
 SLOT08_SCALES: tuple[int, ...] = (40, 20, 10, 5, 3, 1)
@@ -176,7 +176,7 @@ SLOT08_SPEC = SlotContract(
         dims_whcn=(320, 320, 3, 1),
         scale=0.007843137718737125,  # ~1/127.5 -> x_hw = (u8 - 128) * in_scale in [-1.004, +0.996]
         zp=128,
-        semantic="320x320 NCHW full frame (color order pending Phase 4 lock)",
+        semantic="320x320 NCHW planar RGB full frame",
     ),
     out_tensors=(
         # Branch A: Class logits (30 ch = 6 anchors * 5 classes), OUT[0] unconnected dummy

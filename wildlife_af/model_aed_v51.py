@@ -300,29 +300,146 @@ def count_model_params(model: FurNetWildAEDv5_1) -> dict[str, int]:
     }
 
 
+def _fold_aed_conv_block(mod: nn.Module) -> nn.Module:
+    """Fold ConvBNReLU / QARepDBBBlock / FusedQATConv2d into plain Conv2d (+ ReLU)."""
+    w_f, b_f = mod.get_equivalent_kernel_bias()
+    oc, ic, kh, kw = w_f.shape
+    st = int(getattr(mod, "stride", 1))
+    if hasattr(mod, "pad"):
+        pd = int(mod.pad)
+    elif hasattr(mod, "conv") and hasattr(mod.conv, "padding"):
+        pd = int(mod.conv.padding[0])
+    else:
+        pd = kh // 2
+    conv = nn.Conv2d(ic, oc, kernel_size=(kh, kw), stride=st, padding=pd, bias=True)
+    with torch.no_grad():
+        conv.weight.copy_(torch.from_numpy(w_f))
+        assert conv.bias is not None
+        conv.bias.copy_(torch.from_numpy(b_f))
+    return nn.Sequential(conv, nn.ReLU(inplace=False)) if bool(getattr(mod, "has_relu", False)) else conv
+
+
+def _fold_aed_deconv_block(mod: nn.Module) -> nn.Module:
+    """Fold DeconvBNReLU into plain ConvTranspose2d (+ ReLU)."""
+    w_f, b_f = mod.get_equivalent_kernel_bias()
+    ic, oc, kh, kw = w_f.shape
+    deconv = nn.ConvTranspose2d(
+        ic,
+        oc,
+        kernel_size=(kh, kw),
+        stride=mod.deconv.stride,
+        padding=mod.deconv.padding,
+        output_padding=mod.deconv.output_padding,
+        bias=True,
+    )
+    with torch.no_grad():
+        deconv.weight.copy_(torch.from_numpy(w_f))
+        assert deconv.bias is not None
+        deconv.bias.copy_(torch.from_numpy(b_f))
+    return nn.Sequential(deconv, nn.ReLU(inplace=False)) if bool(getattr(mod, "has_relu", False)) else deconv
+
+
+class FoldedWildAEDv5(nn.Module):
+    """Inference-only folded Slot #07 AED (zero BN, zero multi-branch QARepDBB, zero STE fake-quant, zero aux heads)."""
+
+    def __init__(self, src: FurNetWildAEDv5):
+        super().__init__()
+        self.enc1_1 = _fold_aed_conv_block(src.enc1_1)
+        self.enc1_2 = _fold_aed_conv_block(src.enc1_2)
+        self.pool1 = nn.MaxPool2d(kernel_size=2, stride=2)
+
+        self.enc2_1 = _fold_aed_conv_block(src.enc2_1)
+        self.enc2_2 = _fold_aed_conv_block(src.enc2_2)
+        self.pool2 = nn.MaxPool2d(kernel_size=2, stride=2)
+
+        self.enc3_1 = _fold_aed_conv_block(src.enc3_1)
+        self.enc3_2 = _fold_aed_conv_block(src.enc3_2)
+        self.pool3 = nn.MaxPool2d(kernel_size=2, stride=2)
+
+        self.enc4_1 = _fold_aed_conv_block(src.enc4_1)
+        self.enc4_2 = _fold_aed_conv_block(src.enc4_2)
+        self.pool4 = nn.MaxPool2d(kernel_size=2, stride=2)
+
+        self.enc5_1 = _fold_aed_conv_block(src.enc5_1)
+        self.pool5 = nn.MaxPool2d(kernel_size=2, stride=2)
+
+        self.bot = _fold_aed_conv_block(src.bot)
+
+        self.up5 = _fold_aed_deconv_block(src.up5)
+        self.dec5 = _fold_aed_conv_block(src.dec5)
+
+        self.up4 = _fold_aed_deconv_block(src.up4)
+        self.dec4 = _fold_aed_conv_block(src.dec4)
+
+        self.up3 = _fold_aed_deconv_block(src.up3)
+        self.dec3 = _fold_aed_conv_block(src.dec3)
+
+        self.cls_pool = nn.AvgPool2d(kernel_size=4, stride=4)
+        self.cls_fc1 = _fold_aed_conv_block(src.cls_fc1)
+        self.cls_fc2 = _fold_aed_conv_block(src.cls_fc2)
+
+        self.hm_refine = _fold_aed_conv_block(src.hm_refine)
+        self.hm_head = _fold_aed_conv_block(src.hm_head)
+
+        self.zero_stub = copy.deepcopy(src.zero_stub)
+
+        self.vis_pool1 = nn.MaxPool2d(kernel_size=2, stride=2)
+        self.vis_conv1 = _fold_aed_conv_block(src.vis_conv1)
+        self.vis_pool2 = nn.MaxPool2d(kernel_size=2, stride=2)
+        self.vis_conv2 = _fold_aed_conv_block(src.vis_conv2)
+        self.vis_gap = nn.AvgPool2d(kernel_size=8, stride=8)
+        self.vis_fc1 = _fold_aed_conv_block(src.vis_fc1)
+        self.vis_fc2 = _fold_aed_conv_block(src.vis_fc2)
+
+    def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        e1 = self.enc1_2(self.enc1_1(x))
+        e2 = self.enc2_2(self.enc2_1(self.pool1(e1)))
+        e3 = self.enc3_2(self.enc3_1(self.pool2(e2)))
+        e4 = self.enc4_2(self.enc4_1(self.pool3(e3)))
+        e5 = self.enc5_1(self.pool4(e4))
+        bot = self.bot(self.pool5(e5))
+
+        d5 = self.dec5(torch.cat([self.up5(bot), e5], dim=1))
+        d4 = self.dec4(torch.cat([self.up4(d5), e4], dim=1))
+        d3 = self.dec3(torch.cat([self.up3(d4), e3], dim=1))
+
+        gap = self.cls_pool(bot)
+        cls_prob = F.softmax(self.cls_fc2(self.cls_fc1(gap)).flatten(1), dim=1)
+        hm = self.hm_head(self.hm_refine(d3))
+        zero = self.zero_stub(gap).flatten(1)
+
+        v = self.vis_conv1(self.vis_pool1(d3))
+        v = self.vis_conv2(self.vis_pool2(v))
+        v = self.vis_gap(v)
+        vis_prob = torch.sigmoid(self.vis_fc2(self.vis_fc1(v)).flatten(1))
+        return cls_prob, hm, zero, vis_prob
+
+
 def export_stripped_onnx(
-    model: FurNetWildAEDv5_1,
+    model: FurNetWildAEDv5,
     out_onnx: str | Path,
     *,
     opset: int = 13,
 ) -> Path:
-    """Export stripped Slot #07 graph with EXACTLY 4 outputs (`OUT[0..3]`), omitting all aux heads."""
+    """Export folded, stripped Slot #07 FP32 ONNX graph with EXACTLY 4 outputs (`OUT[0..3]`)."""
+    import inspect
+
     out_p = Path(out_onnx).resolve()
     out_p.parent.mkdir(parents=True, exist_ok=True)
-    m_exp = copy.deepcopy(model).cpu().eval()
-    m_exp.strip_training_heads()
+    m_src = copy.deepcopy(model).cpu().eval()
+    folded = FoldedWildAEDv5(m_src).eval()
     dummy = torch.zeros(1, 3, SLOT07_SPEC.in_h, SLOT07_SPEC.in_w, dtype=torch.float32)
     out_names = [t.name for t in SLOT07_SPEC.out_tensors]
-    torch.onnx.export(
-        m_exp,
-        dummy,
-        str(out_p),
-        export_params=True,
-        opset_version=opset,
-        do_constant_folding=True,
-        input_names=[SLOT07_SPEC.in_name],
-        output_names=out_names,
-    )
+    export_kwargs: dict[str, Any] = {
+        "export_params": True,
+        "opset_version": opset,
+        "do_constant_folding": True,
+        "input_names": [SLOT07_SPEC.in_name],
+        "output_names": out_names,
+    }
+    if "dynamo" in inspect.signature(torch.onnx.export).parameters:
+        export_kwargs["dynamo"] = False
+    torch.onnx.export(folded, (dummy,), str(out_p), **export_kwargs)
     return out_p
 
 

@@ -27,11 +27,13 @@ sys.path.insert(0, str(REPO_ROOT))
 from fursuit_pose.export_quant import (
     _load_calib_images,
     build_pose_dag,
+    is_v5_pose_checkpoint,
     load_checkpoint,
     simulate_tvx1_reference,
 )
 from fursuit_pose.schema import KEYPOINT_NAMES, PAF_LIMB_PAIRS, SLOT_SPECS
 from tools.nab_tool import parse_nab, parse_vpmn_info, validate_replacement_contract
+from wildlife_af.schema import WILDLIFE_SLOT_SPECS
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 
@@ -201,6 +203,21 @@ def _make_contact_sheet(tiles: list[Image.Image], cols: int, pad: int = 6) -> Im
     return sheet
 
 
+def _load_pose_model_any(ckpt_path: Path, device: str) -> tuple[Any, str]:
+    """Load either a v5.0 (`FurNetPoseV5`) or legacy v3/v4 (`FursuitPoseNet`) checkpoint."""
+    import torch
+
+    raw = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    if is_v5_pose_checkpoint(raw):
+        from fursuit_pose.model_v5 import load_v5_checkpoint
+
+        model, _ = load_v5_checkpoint(ckpt_path, map_location="cpu")
+        return model.to(device).eval(), "v5"
+    model = load_checkpoint(ckpt_path).to(device).eval()
+    arch = "v4" if (model.use_repvgg or model.use_fpn) else "v3"
+    return model, arch
+
+
 def cmd_preview(args: argparse.Namespace) -> int:
     import torch
 
@@ -215,16 +232,22 @@ def cmd_preview(args: argparse.Namespace) -> int:
         raise SystemExit(f"No images found in {image_dir}")
 
     device = ("cuda" if torch.cuda.is_available() else "cpu") if args.device == "auto" else args.device
-    model = load_checkpoint(ckpt_path).to(device).eval()
+    model, arch_label = _load_pose_model_any(ckpt_path, device)
 
     dag = None
+    is_v5 = arch_label == "v5"
     if args.ptq_sim:
         calib_dir = Path(args.calib_dir).expanduser().resolve() if args.calib_dir else image_dir
         calib_batches = _load_calib_images(calib_dir, spec, limit=args.calib_count)
         if not calib_batches:
             raise SystemExit(f"No calibration images found in {calib_dir} for --ptq-sim")
-        model_cpu = load_checkpoint(ckpt_path).cpu().eval()
-        dag, _ = build_pose_dag(model_cpu, spec, calib_batches)
+        model_cpu, _ = _load_pose_model_any(ckpt_path, "cpu")
+        if is_v5:
+            from fursuit_pose.export_v5 import build_pose_v5_dag
+
+            dag, _ = build_pose_v5_dag(model_cpu, spec, calib_batches)
+        else:
+            dag, _ = build_pose_dag(model_cpu, spec, calib_batches)
 
     fp32_tiles: list[Image.Image] = []
     ptq_tiles: list[Image.Image] = []
@@ -254,7 +277,12 @@ def cmd_preview(args: argparse.Namespace) -> int:
 
             if dag is not None:
                 inp_u8 = np.clip(np.rint(chw[None, ...] * 255.0), 0, 255).astype(np.uint8)
-                paf_q, hm_q = simulate_tvx1_reference(dag, [inp_u8])
+                if is_v5:
+                    from wildlife_af.export_quant import simulate_tvx1_wildlife_reference
+
+                    paf_q, hm_q = simulate_tvx1_wildlife_reference(dag, [inp_u8], device="cpu")
+                else:
+                    paf_q, hm_q = simulate_tvx1_reference(dag, [inp_u8])
                 paf_dq = (paf_q[0].astype(np.float32) - spec.paf_zp) * spec.paf_scale
                 hm_dq = (hm_q[0].astype(np.float32) - spec.hm_zp) * spec.hm_scale
                 hm_mae = float(np.mean(np.abs(hm_np - hm_dq)))
@@ -295,10 +323,11 @@ def cmd_preview(args: argparse.Namespace) -> int:
 
     summary: dict[str, Any] = {
         "ckpt": str(ckpt_path),
-        "arch": "v4" if (model.use_repvgg or model.use_fpn) else "v3",
-        "repvgg": model.use_repvgg,
-        "fpn": model.use_fpn,
-        "p5": getattr(model, "use_p5", False),
+        "arch": arch_label,
+        "repvgg": bool(getattr(model, "use_repvgg", arch_label == "v5")),
+        "fpn": bool(getattr(model, "use_fpn", arch_label == "v5")),
+        "p5": bool(getattr(model, "use_p5", arch_label == "v5")),
+        "qat_mode": bool(getattr(model, "qat_mode", False)),
         "slot": args.slot,
         "resolution": f"{spec.in_w}x{spec.in_h}",
         "peak_thresh": args.peak_thresh,
@@ -340,12 +369,45 @@ def _fmt_io(t: dict[str, Any]) -> str:
 
 STOCK_SLOT_BASELINES: dict[int, tuple[int, int]] = {
     1: (1254528, 0x58D80),
+    7: (1808960, 0x0),
+    8: (3978368, 0x0),
     12: (1302912, 0x3DF40),
     13: (1294336, 0x3DF40),
 }
 
+_DTYPE_TO_CODE = {"FP32": 0, "FP16": 1, "UINT8": 2, "INT8": 3}
+_QFORMAT_TO_CODE = {"NONE": 0, "DFP": 1, "AFFINE_ASYMM": 2}
+
 
 def _synthetic_stock_entry(sid: int) -> dict[str, Any]:
+    if sid in WILDLIFE_SLOT_SPECS:
+        wspec = WILDLIFE_SLOT_SPECS[sid]
+        vpmn_size, pool_size = STOCK_SLOT_BASELINES[sid]
+
+        def _tc_to_dict(tc: Any) -> dict[str, Any]:
+            return {
+                "name": tc.name,
+                "dims_whcn": list(tc.dims_whcn),
+                "data_format": _DTYPE_TO_CODE.get(tc.data_format, 2),
+                "data_format_name": tc.data_format,
+                "quan_format": _QFORMAT_TO_CODE.get(tc.quan_format, 2),
+                "quan_format_name": tc.quan_format,
+                "scale": tc.scale,
+                "zero_point": tc.zp,
+                "bytes": tc.num_bytes,
+            }
+
+        st_info = {
+            "hw_target": 0xD4,
+            "core_count": 1,
+            "input_count": 1,
+            "output_count": len(wspec.out_tensors),
+            "pool_size": pool_size,
+            "inputs": [_tc_to_dict(wspec.in_tensor)],
+            "outputs": [_tc_to_dict(t) for t in wspec.out_tensors],
+        }
+        return {"model_id": sid, "vpmn_size": vpmn_size, "vpmn": st_info}
+
     spec = SLOT_SPECS[sid]
     vpmn_size, pool_size = STOCK_SLOT_BASELINES[sid]
     gh, gw = spec.in_h // 8, spec.in_w // 8
@@ -360,7 +422,9 @@ def _synthetic_stock_entry(sid: int) -> dict[str, Any]:
                 "name": spec.in_name,
                 "dims_whcn": [spec.in_w, spec.in_h, 3, 1],
                 "data_format": 2,
+                "data_format_name": "UINT8",
                 "quan_format": 2,
+                "quan_format_name": "AFFINE_ASYMM",
                 "scale": spec.in_scale,
                 "zero_point": spec.in_zp,
                 "bytes": spec.in_w * spec.in_h * 3,
@@ -371,7 +435,9 @@ def _synthetic_stock_entry(sid: int) -> dict[str, Any]:
                 "name": spec.paf_name,
                 "dims_whcn": [gw, gh, 40, 1],
                 "data_format": 2,
+                "data_format_name": "UINT8",
                 "quan_format": 2,
+                "quan_format_name": "AFFINE_ASYMM",
                 "scale": spec.paf_scale,
                 "zero_point": spec.paf_zp,
                 "bytes": gw * gh * 40,
@@ -380,7 +446,9 @@ def _synthetic_stock_entry(sid: int) -> dict[str, Any]:
                 "name": spec.hm_name,
                 "dims_whcn": [gw, gh, 19, 1],
                 "data_format": 2,
+                "data_format_name": "UINT8",
                 "quan_format": 2,
+                "quan_format_name": "AFFINE_ASYMM",
                 "scale": spec.hm_scale,
                 "zero_point": spec.hm_zp,
                 "bytes": gw * gh * 19,
@@ -393,14 +461,17 @@ def _synthetic_stock_entry(sid: int) -> dict[str, Any]:
 def cmd_audit_nb(args: argparse.Namespace) -> int:
     import os
 
-    stock_nab_str = "schema.py::SLOT_SPECS"
+    stock_nab_str = "schema.py::{SLOT_SPECS,WILDLIFE_SLOT_SPECS}"
     if args.stock_nab:
         stock_nab = Path(args.stock_nab).expanduser().resolve()
         stock_nab_str = str(stock_nab)
         parsed = parse_nab(stock_nab.read_bytes())
         stock_by_id = {e["model_id"]: e for e in parsed["entries"]}
     else:
-        stock_by_id = {sid: _synthetic_stock_entry(sid) for sid in SLOT_SPECS}
+        stock_by_id = {
+            sid: _synthetic_stock_entry(sid)
+            for sid in (*sorted(SLOT_SPECS), *sorted(WILDLIFE_SLOT_SPECS))
+        }
 
     slot_items: list[tuple[int, Path]] = args.slot
     nbg_runner = REPO_ROOT / "bin" / "nbg_runner"
@@ -410,7 +481,7 @@ def cmd_audit_nb(args: argparse.Namespace) -> int:
 
     model = None
     if args.ckpt and run_parity:
-        model = load_checkpoint(Path(args.ckpt).expanduser().resolve()).cpu().eval()
+        model, _ = _load_pose_model_any(Path(args.ckpt).expanduser().resolve(), "cpu")
 
     parity_imgs = _list_images(Path(args.image_dir).expanduser().resolve(), args.parity_count) if run_parity else []
 
@@ -552,7 +623,7 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p_prev = sub.add_parser("preview", help="Fast FP32 + optional 8-bit PTQ visual preview (no TIM-VX needed)")
-    p_prev.add_argument("--ckpt", required=True, help="Trained v3 or v4 .pt checkpoint")
+    p_prev.add_argument("--ckpt", required=True, help="Trained v3, v4, or v5.0 .pt pose checkpoint")
     p_prev.add_argument("--image-dir", required=True, help="Directory of unannotated test images")
     p_prev.add_argument("--out-dir", required=True, help="Output directory for preview_sheet.png & JSON")
     p_prev.add_argument("--slot", type=int, default=12, choices=sorted(SLOT_SPECS))
@@ -566,7 +637,7 @@ def main() -> int:
     p_prev.set_defaults(func=cmd_preview)
 
     p_aud = sub.add_parser("audit-nb", help="Strict VPMN/SRAM/pool/quant audit against stock default.nab")
-    p_aud.add_argument("--stock-nab", required=False, help="Optional path to stock α7CR Ver. 2.01 default.nab (defaults to schema.py SLOT_SPECS)")
+    p_aud.add_argument("--stock-nab", required=False, help="Optional path to stock α7CR Ver. 2.01 default.nab (defaults to schema.py pose & wildlife contracts)")
     p_aud.add_argument("--slot", type=_parse_slot_arg, action="append", required=True, help="ID=/path/to/slot_XX.nb")
     p_aud.add_argument("--ckpt", help="Optional .pt checkpoint for FP32 vs nbg_runner parity")
     p_aud.add_argument("--image-dir", help="Optional test image dir for nbg_runner parity")

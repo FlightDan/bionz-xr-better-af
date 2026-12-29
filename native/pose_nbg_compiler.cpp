@@ -370,7 +370,8 @@ bool StampAndValidateVpmn(std::vector<uint8_t>* nbg,
                           const std::vector<std::string>& out_names,
                           const std::vector<tim::vx::ShapeType>& expected_out_dims,
                           bool allow_sram_check_skip,
-                          bool sanitize_ocb_remap) {
+                          bool sanitize_ocb_remap,
+                          uint32_t expected_hw_target = kExpectedHwTarget) {
   if (nbg->size() < 0x190 || std::memcmp(nbg->data(), "VPMN", 4) != 0) {
     std::cerr << "Emitted buffer is not a valid VPMN binary\n";
     return false;
@@ -460,9 +461,9 @@ bool StampAndValidateVpmn(std::vector<uint8_t>* nbg,
   if (allow_sram_check_skip) {
     return true;
   }
-  if (hw_target != kExpectedHwTarget) {
+  if (hw_target != expected_hw_target) {
     std::cerr << "ERROR: hw_target 0x" << std::hex << hw_target
-              << " != expected 0x" << kExpectedHwTarget << std::dec << "\n";
+              << " != expected 0x" << expected_hw_target << std::dec << "\n";
     return false;
   }
   if (core_count != 1) {
@@ -489,6 +490,7 @@ int main(int argc, char** argv) {
   std::string out_path;
   bool allow_sram_check_skip = false;
   bool sanitize_ocb_remap = true;
+  uint32_t expected_hw_target = kExpectedHwTarget;
 
   for (int i = 1; i < argc; ++i) {
     std::string a = argv[i];
@@ -496,12 +498,15 @@ int main(int argc, char** argv) {
       dag_path = argv[++i];
     } else if (a == "--out" && i + 1 < argc) {
       out_path = argv[++i];
+    } else if (a == "--hw-target" && i + 1 < argc) {
+      expected_hw_target = static_cast<uint32_t>(std::stoul(argv[++i], nullptr, 0));
     } else if (a == "--no-validate") {
       allow_sram_check_skip = true;
     } else if (a == "--no-sanitize-ocb") {
       sanitize_ocb_remap = false;
     } else {
-      std::cerr << "Usage: pose_nbg_compiler --dag model.tvx1 --out model.nb [--no-validate] [--no-sanitize-ocb]\n";
+      std::cerr << "Usage: pose_nbg_compiler --dag model.tvx1 --out model.nb "
+                   "[--hw-target 0xd4] [--no-validate] [--no-sanitize-ocb]\n";
       return 2;
     }
   }
@@ -815,7 +820,7 @@ int main(int argc, char** argv) {
   nbg.resize(bin_size);
 
   if (!StampAndValidateVpmn(&nbg, network_name, in_names, out_names, expected_out_dims,
-                              allow_sram_check_skip, sanitize_ocb_remap)) {
+                              allow_sram_check_skip, sanitize_ocb_remap, expected_hw_target)) {
     return 1;
   }
 

@@ -108,10 +108,10 @@ All standalone checkpoints and compiled binaries are hosted on **[GitHub Release
 
 | Release Asset | Format & Size | Intended Use |
 |---|---:|---|
-| `FurNet-v5.0-{human,fursuit}-ilce7cr-v201-slot{12,13}.pt` | PyTorch FP32 (`~7.0 MB`) | Fine-tuning, custom subjects, custom resolutions |
-| `FurNet-v5.0-{human,fursuit}-ilce7cr-v201-slot{12,13}.onnx` | Folded FP32 ONNX (`~6.8 MB`) | Cross-camera recompilation or other NPUs (Acuity / RKNN / TensorRT / NCNN / ORT) |
-| `FurNet-v5.0-{human,fursuit}-ilce7cr-v201-slot{12,13}.nb` | `VPMN v1.15` (`~1.44 MiB`) | `ILCE-7CR Ver. 2.01` and contract-compatible bodies, human/fursuit slots `#12/#13` |
-| `slot_07_v5_1.nb` / `slot_08_v5_1.nb` (`FurNet-v5.1-Wild`) | `VPMN v1.15` (`1.80 / 2.36 MiB`) | `ILCE-7CR Ver. 2.01` and contract-compatible bodies, wildlife/bird slots `#07/#08` (`-24.6%` vs stock pair) |
+| `slot_{12,13}_furnet_v5_0_{human,fursuit}.nb` | `VPMN v1.15` (`~1.44 MiB`) | `ILCE-7CR Ver. 2.01` and contract-compatible bodies, human/fursuit slots `#12/#13` |
+| `slot_{07,08}_furnet_v5_1_wild.nb` | `VPMN v1.15` (`1.80 / 2.36 MiB`) | `ILCE-7CR Ver. 2.01` and contract-compatible bodies, wildlife/bird slots `#07/#08` (`-24.6%` vs stock pair) |
+| `FurNet-v5.0-{human,fursuit}-slot{12,13}.pt`<br>`FurNet-v5.1-wild-slot{07,08}.pt` | PyTorch FP32 (`~7.0 / 9.5–11.5 MB`) | Fine-tuning, custom subjects, custom resolutions |
+| `FurNet-v5.0-{human,fursuit}-slot{12,13}.onnx`<br>`FurNet-v5.1-wild-slot{07,08}.onnx` | Folded FP32 ONNX (`~6.8 / 9.3–11.3 MB`) | Cross-camera recompilation or other NPUs (Acuity / TIM-VX / RKNN / TensorRT / NCNN / ORT) |
 | `audit_report.json` + `SHA256SUMS.txt` | Audit & Checksums | Verifies tensor contracts, zero off-chip spill, register sanitization, and SHA-256 |
 
 ### 4.2 Keyless Local Repacking for Supported Cameras
@@ -119,21 +119,21 @@ All standalone checkpoints and compiled binaries are hosted on **[GitHub Release
 Use the pure-stdlib, keyless [tools/nab_tool.py](tools/nab_tool.py) tool to verify and repack `.nb` files from **[GitHub Releases](https://github.com/FlightDan/bionz-xr-better-af/releases/latest)** into a plaintext `default.nab` lawfully extracted from your own camera (strict contract, zero-spill, and register-sanitization checks are enabled by default; select **`Animal/Bird`** recognition mode for wildlife):
 
 ```bash
-# Example 1: Human / Fursuit slots only (#12 / #13; swap to -human- for human-only)
+# Example 1: Human / Fursuit slots only (#12 / #13; swap to _human for human-only)
 python tools/nab_tool.py replace --nab default.nab --out custom_default.nab \
-  --slot 12=FurNet-v5.0-fursuit-ilce7cr-v201-slot12.nb \
-  --slot 13=FurNet-v5.0-fursuit-ilce7cr-v201-slot13.nb
+  --slot 12=slot_12_furnet_v5_0_fursuit.nb \
+  --slot 13=slot_13_furnet_v5_0_fursuit.nb
 
 # Example 2: Wildlife / Bird slots only (#07 / #08)
 python tools/nab_tool.py replace --nab default.nab --out custom_default.nab \
-  --slot 7=slot_07_v5_1.nb \
-  --slot 8=slot_08_v5_1.nb
+  --slot 7=slot_07_furnet_v5_1_wild.nb \
+  --slot 8=slot_08_furnet_v5_1_wild.nb
 
 # Example 3: Combined 4-slot upgrade (#07 / #08 + #12 / #13)
 python tools/nab_tool.py replace --nab default.nab --out custom_default.nab \
-  --slot 7=slot_07_v5_1.nb --slot 8=slot_08_v5_1.nb \
-  --slot 12=FurNet-v5.0-fursuit-ilce7cr-v201-slot12.nb \
-  --slot 13=FurNet-v5.0-fursuit-ilce7cr-v201-slot13.nb
+  --slot 7=slot_07_furnet_v5_1_wild.nb --slot 8=slot_08_furnet_v5_1_wild.nb \
+  --slot 12=slot_12_furnet_v5_0_fursuit.nb \
+  --slot 13=slot_13_furnet_v5_0_fursuit.nb
 ```
 
 > **Important Before Flashing**: Read [docs/TECHNICAL_REFERENCE.md](docs/TECHNICAL_REFERENCE.md#6-与-a7cr-hybrid-firmware方法-b集成及实机安全规范) first. Always create a full read-only factory backup, restore stock `default.nab` permissions and ownership (`0644 / 57285:1000`), invalidate the WBI4 hibernation image, and remove the battery for ≥ 60 s for a cold boot. Never flash `ILCE-7CR Ver. 2.01` `.nb` binaries directly onto other camera models or firmware versions.
@@ -147,19 +147,19 @@ python tools/nab_tool.py replace --nab default.nab --out custom_default.nab \
 2. **Export Folded FP32 ONNX**:
    ```bash
    python tools/export_onnx.py \
-     --ckpt FurNet-v5.0-human-ilce7cr-v201-slot12.pt \
-     --out FurNet-v5.0-human-416x288.onnx \
+     --ckpt FurNet-v5.0-human-slot12.pt \
+     --out FurNet-v5.0-human-slot12.onnx \
      --slot 12
    ```
 3. **Recompile & Audit for Target Contract** (register the target `SlotSpec` in [fursuit_pose/schema.py](fursuit_pose/schema.py) or [wildlife_af/schema.py](wildlife_af/schema.py)):
    ```bash
    python -m fursuit_pose.export_v5 \
-     --ckpt FurNet-v5.0-human-ilce7cr-v201-slot12.pt \
+     --ckpt FurNet-v5.0-human-slot12.pt \
      --slot 12 --calib-dir ./calib --calib-count 32 \
-     --out-nb ./compiled/slot_12.nb
+     --out-nb ./compiled/slot_12_furnet_v5_0_human.nb
    python tools/preview_and_audit.py audit-nb \
      --stock-nab /path/to/target_default.nab \
-     --slot 12=./compiled/slot_12.nb
+     --slot 12=./compiled/slot_12_furnet_v5_0_human.nb
    ```
 
 ### 4.4 Fine-Tuning on Custom Subjects

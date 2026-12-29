@@ -16,13 +16,11 @@ Guarantees exact Slot #08 21-output contract (`SLOT08_SPEC`):
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
-import os
-import subprocess
 import sys
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +33,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from fursuit_pose.timvx_bridge import _win_to_wsl_path, compile_dag
+from fursuit_pose.timvx_bridge import compile_dag, run_nbg_batch
 from wildlife_af.export_quant import (
     ATTR_INPUT,
     ATTR_OUTPUT,
@@ -458,6 +456,184 @@ def export_det_to_nbg(
     return dag, calib_stats, log
 
 
+def _make_folded_det_conv(mod: nn.Module, *, stride: int | None = None, pad: int | None = None) -> nn.Module:
+    """Fold ConvBNReLU / QARepDBBBlock / FusedQATConv2d into plain Conv2d (+ ReLU)."""
+    w_f, b_f = fold_conv_like(mod)
+    oc, ic, kh, kw = w_f.shape
+    st = int(stride) if stride is not None else int(getattr(mod, "stride", 1))
+    if pad is not None:
+        pd = int(pad)
+    elif hasattr(mod, "conv") and hasattr(mod.conv, "padding"):
+        pd = int(mod.conv.padding[0])
+    else:
+        pd = kh // 2
+    conv = nn.Conv2d(ic, oc, kernel_size=(kh, kw), stride=st, padding=pd, bias=True)
+    with torch.no_grad():
+        conv.weight.copy_(torch.from_numpy(w_f))
+        assert conv.bias is not None
+        conv.bias.copy_(torch.from_numpy(b_f))
+    return nn.Sequential(conv, nn.ReLU(inplace=False)) if bool(getattr(mod, "has_relu", False)) else conv
+
+
+def _make_folded_det_deconv(mod: nn.Module) -> nn.Module:
+    """Fold DeconvBNReLU into plain ConvTranspose2d (+ ReLU)."""
+    w_f, b_f = mod.get_equivalent_kernel_bias()
+    ic, oc, kh, kw = w_f.shape
+    deconv = nn.ConvTranspose2d(
+        ic,
+        oc,
+        kernel_size=(kh, kw),
+        stride=mod.deconv.stride,
+        padding=mod.deconv.padding,
+        output_padding=mod.deconv.output_padding,
+        bias=True,
+    )
+    with torch.no_grad():
+        deconv.weight.copy_(torch.from_numpy(w_f))
+        assert deconv.bias is not None
+        deconv.bias.copy_(torch.from_numpy(b_f))
+    return nn.Sequential(deconv, nn.ReLU(inplace=False)) if bool(getattr(mod, "has_relu", False)) else deconv
+
+
+class FoldedWildDetv5(nn.Module):
+    """Inference-only folded Slot #08 detector (zero BN, zero multi-branch QARepDBB, zero aux heads)."""
+
+    def __init__(self, src: FurNetWildDetv5):
+        super().__init__()
+        self.stem = _make_folded_det_conv(src.stem, stride=2, pad=1)
+        self.s2 = _make_folded_det_conv(src.s2, stride=1, pad=1)
+
+        self.pool2 = nn.MaxPool2d(kernel_size=2, stride=2)
+        self.s3 = _make_folded_det_conv(src.s3, stride=1, pad=1)
+        self.s3_ext = nn.Sequential(*[_make_folded_det_conv(b, stride=1, pad=1) for b in src.s3_ext])
+
+        self.pool3 = nn.MaxPool2d(kernel_size=2, stride=2)
+        self.s4 = _make_folded_det_conv(src.s4, stride=1, pad=1)
+        self.s4_ext = nn.Sequential(*[_make_folded_det_conv(b, stride=1, pad=1) for b in src.s4_ext])
+
+        self.pool4 = nn.MaxPool2d(kernel_size=2, stride=2)
+        self.s5 = _make_folded_det_conv(src.s5, stride=1, pad=1)
+        self.s5_ext = nn.Sequential(*[_make_folded_det_conv(b, stride=1, pad=1) for b in src.s5_ext])
+
+        self.pool5 = nn.MaxPool2d(kernel_size=2, stride=2)
+        self.s6 = _make_folded_det_conv(src.s6, stride=1, pad=1)
+        self.s6_ext = nn.Sequential(*[_make_folded_det_conv(b, stride=1, pad=1) for b in src.s6_ext])
+
+        self.pool6 = nn.MaxPool2d(kernel_size=2, stride=2)
+        self.s7 = _make_folded_det_conv(src.s7, stride=1, pad=1)
+
+        self.lat4 = _make_folded_det_conv(src.lat4, stride=1, pad=0)
+        self.lat5 = _make_folded_det_conv(src.lat5, stride=1, pad=0)
+        self.lat6 = _make_folded_det_conv(src.lat6, stride=1, pad=0)
+        self.lat7 = _make_folded_det_conv(src.lat7, stride=1, pad=0)
+
+        self.up7 = _make_folded_det_deconv(src.up7)
+        self.td6 = _make_folded_det_conv(src.td6, stride=1, pad=1)
+        self.up6 = _make_folded_det_deconv(src.up6)
+        self.td5 = _make_folded_det_conv(src.td5, stride=1, pad=1)
+        self.up5 = _make_folded_det_deconv(src.up5)
+        self.td4 = _make_folded_det_conv(src.td4, stride=1, pad=1)
+
+        self.bu_pool4 = nn.MaxPool2d(kernel_size=2, stride=2)
+        self.bu5 = _make_folded_det_conv(src.bu5, stride=1, pad=1)
+        self.bu_pool5 = nn.MaxPool2d(kernel_size=2, stride=2)
+        self.bu6 = _make_folded_det_conv(src.bu6, stride=1, pad=1)
+        self.bu_pool6 = nn.MaxPool2d(kernel_size=2, stride=2)
+        self.bu7 = _make_folded_det_conv(src.bu7, stride=1, pad=1)
+
+        self.s8 = _make_folded_det_conv(src.s8, stride=2, pad=1)
+        self.s9_pool = nn.AvgPool2d(kernel_size=3, stride=1, padding=0)
+
+        self.cls_heads = nn.ModuleList([_make_folded_det_conv(h, stride=1) for h in src.cls_heads])
+        self.box_heads = nn.ModuleList([_make_folded_det_conv(h, stride=1) for h in src.box_heads])
+        self.obj_heads = nn.ModuleList([_make_folded_det_conv(h, stride=1, pad=0) for h in src.obj_heads])
+
+        self.zero_stub = nn.Conv2d(src.zero_stub.in_channels, src.zero_stub.out_channels, kernel_size=1, bias=True)
+        with torch.no_grad():
+            self.zero_stub.weight.copy_(src.zero_stub.weight.detach().cpu().float())
+            assert self.zero_stub.bias is not None and src.zero_stub.bias is not None
+            self.zero_stub.bias.copy_(src.zero_stub.bias.detach().cpu().float())
+
+    def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, ...]:
+        h = self.s2(self.stem(x))
+        h = self.s3_ext(self.s3(self.pool2(h)))
+        c4 = self.s4_ext(self.s4(self.pool3(h)))
+        c5 = self.s5_ext(self.s5(self.pool4(c4)))
+        c6 = self.s6_ext(self.s6(self.pool5(c5)))
+        c7 = self.s7(self.pool6(c6))
+
+        l4, l5, l6, l7 = self.lat4(c4), self.lat5(c5), self.lat6(c6), self.lat7(c7)
+        td6 = self.td6(torch.cat([self.up7(l7), l6], dim=1))
+        td5 = self.td5(torch.cat([self.up6(td6), l5], dim=1))
+        td4 = self.td4(torch.cat([self.up5(td5), l4], dim=1))
+
+        bu5 = self.bu5(torch.cat([self.bu_pool4(td4), td5], dim=1))
+        bu6 = self.bu6(torch.cat([self.bu_pool5(bu5), td6], dim=1))
+        bu7 = self.bu7(torch.cat([self.bu_pool6(bu6), l7], dim=1))
+
+        s8 = self.s8(bu7)
+        s9 = self.s9_pool(s8)
+        feats = [td4, bu5, bu6, bu7, s8, s9]
+
+        zero = self.zero_stub(s9)
+        cls_l = [head(f) for head, f in zip(self.cls_heads, feats)]
+        box_l = [head(f) for head, f in zip(self.box_heads, feats)]
+        obj_p = [torch.sigmoid(head(f)) for head, f in zip(self.obj_heads, feats)]
+        obj_nhwc = [p.permute(0, 2, 3, 1).contiguous() for p in obj_p[:5]] + [obj_p[5]]
+        return (zero, *cls_l, zero, *box_l, zero, *obj_nhwc)
+
+
+def export_det08_folded_onnx(
+    model: FurNetWildDetv5,
+    out_onnx: str | Path,
+    *,
+    slot_spec: SlotContract = SLOT08_SPEC,
+    opset: int = 13,
+    verify_parity: bool = True,
+) -> tuple[Path, float]:
+    """Export folded, inference-only 21-output FP32 ONNX graph for Slot #08 (`FurNetWildDetv5`)."""
+    out_p = Path(out_onnx).resolve()
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    was_dev = next(model.parameters()).device
+    src_cpu = model.cpu().eval()
+    folded = FoldedWildDetv5(src_cpu).eval()
+
+    g = torch.Generator().manual_seed(42)
+    dummy = torch.randn(1, 3, slot_spec.in_h, slot_spec.in_w, generator=g, dtype=torch.float32) * 0.5
+    max_diff = 0.0
+    if verify_parity:
+        with torch.no_grad():
+            ref21 = src_cpu.forward_contract21(dummy)
+            fld21 = folded(dummy)
+        max_diff = max(float((a - b).abs().max().item()) for a, b in zip(ref21, fld21))
+        if max_diff > 1e-4:
+            model.to(was_dev)
+            raise RuntimeError(f"Slot #08 ONNX folding parity failed: max_abs_diff={max_diff:.3e} > 1e-4")
+
+    out_names = [t.name for t in slot_spec.out_tensors]
+    export_kwargs: dict[str, Any] = {
+        "export_params": True,
+        "opset_version": opset,
+        "do_constant_folding": True,
+        "input_names": [slot_spec.in_name],
+        "output_names": out_names,
+    }
+    if "dynamo" in inspect.signature(torch.onnx.export).parameters:
+        export_kwargs["dynamo"] = False
+
+    torch.onnx.export(folded, (dummy,), str(out_p), **export_kwargs)
+    model.to(was_dev)
+
+    try:
+        import onnx
+
+        onnx_model = onnx.load(str(out_p))
+        onnx.checker.check_model(onnx_model)
+    except ImportError:
+        pass
+    return out_p, max_diff
+
+
 def run_nbg_batch_wsl(
     nb_path: Path,
     stimuli_u8: list[np.ndarray],
@@ -466,64 +642,8 @@ def run_nbg_batch_wsl(
     shards: int = 2,
     tag: str = "smoke_s08",
 ) -> list[list[np.ndarray]]:
-    """Run NCHW uint8 stimuli through WSL2 nbg_runner --batch staged in /tmp ext4."""
-    n_items = len(stimuli_u8)
-    n_shards = max(1, min(shards, n_items))
-
-    def _run_shard(sid: int, idxs: list[int]) -> tuple[list[int], list[list[np.ndarray]]]:
-        tmp_base = REPO_ROOT / "work" / ".tmp_timvx"
-        tmp_base.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=str(tmp_base)) as td:
-            td_path = Path(td)
-            in_names: list[str] = []
-            out_paths: list[list[Path]] = []
-            for li, gi in enumerate(idxs):
-                ip = td_path / f"in_{li:04d}.bin"
-                np.ascontiguousarray(stimuli_u8[gi], dtype=np.uint8).tofile(ip)
-                in_names.append(ip.name)
-                out_paths.append([td_path / f"out_{li:04d}_{k}.bin" for k in range(len(output_shapes))])
-            wsl_stage = f"/tmp/{tag}_{os.getpid()}_{int(time.time() * 1000)}_{sid}"
-            wsl_td = _win_to_wsl_path(td_path)
-            wsl_nb = _win_to_wsl_path(nb_path)
-            sdk = "/home/cmtfly/a7cr-fursuit-af/third_party/TIM-VX/prebuilt-sdk/x86_64_linux"
-            ld_lib = f"/home/cmtfly/a7cr-fursuit-af/third_party/TIM-VX/build/install/lib:{sdk}/lib"
-            bin_path = "/home/cmtfly/a7cr-fursuit-af/bin/nbg_runner"
-            tsv_lines = [
-                "\t".join([f"{wsl_stage}/{in_names[li]}"] + [f"{wsl_stage}/{p.name}" for p in ops])
-                for li, ops in enumerate(out_paths)
-            ]
-            (td_path / "batch.tsv").write_bytes(("\n".join(tsv_lines) + "\n").encode("ascii"))
-            cmd = (
-                f"set -e; mkdir -p {wsl_stage}; "
-                f"cp {wsl_nb} {wsl_stage}/model.nb; "
-                f"cp {wsl_td}/in_*.bin {wsl_td}/batch.tsv {wsl_stage}/; "
-                f"VIVANTE_SDK_DIR={sdk} VSIMULATOR_CONFIG=VIP9000NANODI_PID0XD4 "
-                f"LD_LIBRARY_PATH={ld_lib} {bin_path} --nb {wsl_stage}/model.nb --batch {wsl_stage}/batch.tsv; "
-                f"cp {wsl_stage}/out_*.bin {wsl_td}/; rm -rf {wsl_stage}"
-            )
-            proc = subprocess.run(["wsl", "-e", "bash", "-lc", cmd], capture_output=True, text=True)
-            if proc.returncode != 0:
-                raise RuntimeError(f"WSL2 nbg_runner failed (shard {sid}):\n{proc.stdout}\n{proc.stderr}")
-            rows = [
-                [np.fromfile(p, dtype=np.uint8).reshape(sh) for p, sh in zip(ops, output_shapes)]
-                for ops in out_paths
-            ]
-            return idxs, rows
-
-    buckets: list[list[int]] = [[] for _ in range(n_shards)]
-    for i in range(n_items):
-        buckets[i % n_shards].append(i)
-    out_all: list[list[np.ndarray] | None] = [None] * n_items
-    if n_shards == 1:
-        _, rows = _run_shard(0, buckets[0])
-        return rows
-    with ThreadPoolExecutor(max_workers=n_shards) as ex:
-        futs = [ex.submit(_run_shard, sid, idxs) for sid, idxs in enumerate(buckets) if idxs]
-        for fut in futs:
-            idxs, rows = fut.result()
-            for gi, r in zip(idxs, rows):
-                out_all[gi] = r
-    return out_all  # type: ignore[return-value]
+    """Run NCHW uint8 stimuli through nbg_runner --batch via shared timvx_bridge."""
+    return run_nbg_batch(nb_path, stimuli_u8, output_shapes, shards=shards, tag=tag)
 
 
 def _load_4_real_stimuli_320(coco_val_dir: Path) -> tuple[list[np.ndarray], list[str]]:
@@ -559,12 +679,13 @@ def _load_4_real_stimuli_320(coco_val_dir: Path) -> tuple[list[np.ndarray], list
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--smoke", action="store_true", help="Build smoke_s08.{tvx1,nb}, verify contract & 4-stim NPU parity.")
-    ap.add_argument("--out-nb", default=r"e:\a7cr\work\phase5\smoke_s08.nb")
-    ap.add_argument("--out-dag", default=r"e:\a7cr\work\phase5\smoke_s08.tvx1")
-    ap.add_argument("--report-json", default=r"e:\a7cr\work\phase5\smoke_s08_report.json")
+    ap.add_argument("--out-nb", default=str(REPO_ROOT / "work" / "phase5" / "smoke_s08.nb"))
+    ap.add_argument("--out-dag", default=str(REPO_ROOT / "work" / "phase5" / "smoke_s08.tvx1"))
+    ap.add_argument("--out-onnx", default="", help="Optional folded 21-output FP32 ONNX output path.")
+    ap.add_argument("--report-json", default=str(REPO_ROOT / "work" / "phase5" / "smoke_s08_report.json"))
     ap.add_argument("--ckpt", default="", help="Optional .pt checkpoint to export.")
-    ap.add_argument("--stock-nb", default=r"e:\a7cr\work\slots\slot_08.nb")
-    ap.add_argument("--coco-val", default=r"e:\a7cr\work\coco\val2017")
+    ap.add_argument("--stock-nb", default=str(REPO_ROOT / "work" / "slots" / "slot_08.nb"))
+    ap.add_argument("--coco-val", default=str(REPO_ROOT / "work" / "coco" / "val2017"))
     ap.add_argument("--shards", type=int, default=2)
     ap.add_argument("--skip-npu", action="store_true")
     ap.add_argument("--seed", type=int, default=42)
@@ -579,19 +700,40 @@ def main() -> None:
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
 
-    model = build_det_v5(
-        s3_extra=args.s3_extra,
-        s4_extra=args.s4_extra,
-        s5_extra=args.s5_extra,
-        s6_extra=args.s6_extra,
-        head_k=args.head_k,
-        neck_ch=args.neck_ch,
-    )
     if args.ckpt:
         sd = torch.load(args.ckpt, map_location="cpu", weights_only=False)
+        cfg = dict(sd.get("config") or sd.get("model_config") or sd.get("model_cfg") or {})
         state = sd.get("model_state_dict", sd.get("state_dict", sd.get("model", sd)))
-        model.load_state_dict(state, strict=False)
+        model = FurNetWildDetv5(**cfg) if cfg else build_det_v5(
+            s3_extra=args.s3_extra,
+            s4_extra=args.s4_extra,
+            s5_extra=args.s5_extra,
+            s6_extra=args.s6_extra,
+            head_k=args.head_k,
+            neck_ch=args.neck_ch,
+        )
+        is_qat = isinstance(state, dict) and any(("act_min" in k or "range_initialized" in k) for k in state.keys())
+        if is_qat:
+            from wildlife_af.blocks import convert_model_to_folded_qat
+
+            convert_model_to_folded_qat(
+                model,
+                weight_qtype="per_channel",
+                fold_conv_bn_blocks=any(k == "stem.act_min" for k in state.keys()),
+            )
+        missing, unexpected = model.load_state_dict(state, strict=False)
+        if missing:
+            raise RuntimeError(f"Checkpoint {args.ckpt} missing expected parameters: {missing[:10]}")
     else:
+        is_qat = False
+        model = build_det_v5(
+            s3_extra=args.s3_extra,
+            s4_extra=args.s4_extra,
+            s5_extra=args.s5_extra,
+            s6_extra=args.s6_extra,
+            head_k=args.head_k,
+            neck_ch=args.neck_ch,
+        )
         # Random-init smoke: initialize BN running stats via a couple eval/train forwards with realistic inputs
         stims_u8, stim_names = _load_4_real_stimuli_320(Path(args.coco_val))
         x_cal = (torch.from_numpy(np.stack(stims_u8)).float() - float(SLOT08_SPEC.in_zp)) * float(SLOT08_SPEC.in_scale)
@@ -605,6 +747,12 @@ def main() -> None:
     if args.ckpt:
         stims_u8, stim_names = _load_4_real_stimuli_320(Path(args.coco_val))
         x_cal = (torch.from_numpy(np.stack(stims_u8)).float() - float(SLOT08_SPEC.in_zp)) * float(SLOT08_SPEC.in_scale)
+
+    if args.out_onnx:
+        onnx_p, onnx_diff = export_det08_folded_onnx(
+            model, args.out_onnx, slot_spec=SLOT08_SPEC, verify_parity=not is_qat
+        )
+        print(f"[export_det08] Exported folded ONNX -> {onnx_p} ({onnx_p.stat().st_size:,} B, max_diff={onnx_diff:.3e})", flush=True)
 
     t0 = time.time()
     dag, calib_stats, compile_log = export_det_to_nbg(

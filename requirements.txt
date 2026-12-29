@@ -9,8 +9,13 @@
 # Then install these packages:
 #       pip install -r requirements.txt
 #
+# Optional (for folded ONNX export / verification):
+#       pip install onnx onnxruntime
+#
 # Optional (only needed for `tools/prepare_local_dataset.py prelabel-yolo`):
 #       pip install ultralytics
 
 numpy>=1.26
 pillow>=10.0
+# Either opencv-python-headless (recommended for Linux/CI) or opencv-python satisfies `import cv2`
+opencv-python-headless>=4.8

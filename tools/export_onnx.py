@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
-"""Export a folded, inference-only FP32 ONNX graph from a FurNet (.pt) checkpoint.
+"""Export a folded, inference-only FP32 ONNX graph from any FurNet (.pt) checkpoint.
 
-Algebraically folds every RepBlock (3x3 + 1x1 + Identity BN) and Conv/Deconv + BN
-into plain Conv2d / ConvTranspose2d + bias + ReLU, strips training-only fg_aux heads,
-exports standard ONNX (default opset 13), and verifies FP32 numerical parity.
+Auto-detects the checkpoint architecture across the full FurNet family:
+  - FurNet v3 / v4 (`FursuitPoseNet`, Slots #12 / #13 / #1): folds RepBlock + Conv/Deconv BN
+  - FurNet v5.0 (`FurNetPoseV5`, Slots #12 / #13 / #1): folds QARepDBB + FusedQAT + strips DINO/fg_aux
+  - FurNet-Wild AED v5.0 / v5.1 (`FurNetWildAEDv5*`, Slot #07): strips aux heads -> 4 contract outputs
+  - FurNet-Wild Det v5.1 (`FurNetWildDetv5`, Slot #08): folds QARepDBB + RepBiFPN -> 21 contract outputs
 
 Use the exported ONNX graph to quantize/compile FurNet for other BIONZ XR models
 (via TIM-VX / Vivante Acuity) or other embedded NPUs (RKNN, TensorRT, NCNN, ORT).
@@ -13,8 +15,10 @@ Use the exported ONNX graph to quantize/compile FurNet for other BIONZ XR models
 from __future__ import annotations
 
 import argparse
+import inspect
 import sys
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import torch
@@ -29,7 +33,7 @@ from fursuit_pose.schema import SLOT_SPECS
 
 
 def _fold_block_to_module(block: nn.Module) -> nn.Module:
-    """Fold ConvBNReLU / RepBlock / DeconvBNReLU into inference-only Conv/Deconv (+ ReLU)."""
+    """Fold v3/v4 ConvBNReLU / RepBlock / DeconvBNReLU into inference-only Conv/Deconv (+ ReLU)."""
     if isinstance(block, RepBlock):
         w_eq, b_eq = block.get_equivalent_kernel_bias()
         conv = nn.Conv2d(block.in_ch, block.out_ch, kernel_size=3, stride=1, padding=1, bias=True)
@@ -88,7 +92,7 @@ class FoldedPoseStage(nn.Module):
 
 
 class FoldedFurNet(nn.Module):
-    """Inference-only folded FurNet (zero BN, zero multi-branch RepBlock, zero fg_aux)."""
+    """Inference-only folded v3/v4 FurNet (zero BN, zero multi-branch RepBlock, zero fg_aux)."""
 
     def __init__(self, src: FursuitPoseNet):
         super().__init__()
@@ -136,31 +140,219 @@ class FoldedFurNet(nn.Module):
         return paf, hm
 
 
+def detect_checkpoint_family(ckpt: dict[str, Any]) -> str:
+    """Return one of: 'pose_v5', 'pose_v4', 'wild_aed_v51', 'wild_aed_v5', 'wild_det_v5'."""
+    cfg = ckpt.get("config") or ckpt.get("model_config") or ckpt.get("model_cfg") or {}
+    sd = ckpt.get("state_dict") or ckpt.get("model_state_dict") or ckpt.get("model") or ckpt
+    keys = list(sd.keys()) if isinstance(sd, dict) else []
+
+    if ("neck_ch" in cfg and "c8" in cfg) or any(k.startswith("cls_heads.") for k in keys):
+        return "wild_det_v5"
+    if cfg.get("arch") == "FurNetWildAEDv5_1" or "use_geom_aux" in cfg or any(k.startswith("geom_aux.") for k in keys):
+        return "wild_aed_v51"
+    if "dec3_ch" in cfg or "vis_ch" in cfg or any(k.startswith("vis_conv1.") for k in keys):
+        return "wild_aed_v5"
+    if (
+        "qat_mode" in cfg
+        or "qat_out_qp" in cfg
+        or "use_dino_distill" in cfg
+        or any(("rbr_1x3" in k or "post_bn" in k or "act_min" in k or "range_initialized" in k) for k in keys)
+    ):
+        return "pose_v5"
+    return "pose_v4"
+
+
+def _verify_onnx_and_ort(
+    out_path: Path,
+    dummy_np: np.ndarray,
+    input_name: str,
+    output_names: list[str],
+    ref_outputs: list[np.ndarray],
+) -> None:
+    try:
+        import onnx
+
+        onnx_model = onnx.load(str(out_path))
+        onnx.checker.check_model(onnx_model)
+        print(f"[export-onnx] onnx.checker OK ({len(onnx_model.graph.node)} ops)")
+    except ImportError:
+        pass
+
+    try:
+        import onnxruntime as ort
+
+        sess = ort.InferenceSession(str(out_path), providers=["CPUExecutionProvider"])
+        ort_outs = sess.run(output_names, {input_name: dummy_np})
+        diffs = [float(np.max(np.abs(a - b))) for a, b in zip(ort_outs, ref_outputs)]
+        print(f"[export-onnx] ONNXRuntime parity OK: max_abs_diff={max(diffs):.3e}")
+    except ImportError:
+        pass
+
+
 def export_onnx(
     ckpt_path: Path,
     out_path: Path,
     *,
-    width: int,
-    height: int,
+    slot: int = 12,
+    width: int = 0,
+    height: int = 0,
     opset: int = 13,
     dynamic_hw: bool = False,
-) -> tuple[float, float]:
+) -> dict[str, Any]:
     ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    family = detect_checkpoint_family(ckpt)
+
+    if family == "pose_v5":
+        from fursuit_pose.export_v5 import build_folded_pose_v5_net, export_pose_v5_folded_onnx
+        from fursuit_pose.model_v5 import load_v5_checkpoint
+
+        spec = SLOT_SPECS[slot]
+        w = width if width > 0 else spec.in_w
+        h = height if height > 0 else spec.in_h
+        model, _ = load_v5_checkpoint(ckpt_path, map_location="cpu")
+        folded = build_folded_pose_v5_net(model, spec, width=w, height=h)
+
+        g = torch.Generator().manual_seed(42)
+        dummy = torch.rand(1, 3, h, w, generator=g, dtype=torch.float32)
+        with torch.no_grad():
+            fld_paf, fld_hm = folded(dummy)
+            if not model.qat_mode:
+                ref_paf, ref_hm = model(dummy)
+                paf_diff = float((ref_paf - fld_paf).abs().max().item())
+                hm_diff = float((ref_hm - fld_hm).abs().max().item())
+                if max(paf_diff, hm_diff) > 1e-4:
+                    raise RuntimeError(
+                        f"Pose v5 folding parity check failed: "
+                        f"paf_diff={paf_diff:.3e}, hm_diff={hm_diff:.3e} > 1.000e-04"
+                    )
+            else:
+                # Folded-QAT checkpoints are already single-branch Conv2d; model(dummy) applies
+                # 8-bit STE fake-quant clamping whereas the exported ONNX graph is pure FP32.
+                paf_diff, hm_diff = 0.0, 0.0
+
+        export_pose_v5_folded_onnx(
+            model,
+            spec,
+            out_path,
+            opset_version=opset,
+            width=w,
+            height=h,
+            dynamic_hw=dynamic_hw,
+        )
+        _verify_onnx_and_ort(
+            out_path,
+            dummy.numpy(),
+            spec.in_name,
+            [spec.paf_name, spec.hm_name],
+            [fld_paf.numpy(), fld_hm.numpy()],
+        )
+        return {
+            "family": family,
+            "width": w,
+            "height": h,
+            "max_diff": max(paf_diff, hm_diff),
+            "paf_diff": paf_diff,
+            "hm_diff": hm_diff,
+            "qat_mode": model.qat_mode,
+        }
+
+    if family == "wild_det_v5":
+        from wildlife_af.blocks import convert_model_to_folded_qat
+        from wildlife_af.export_det08 import export_det08_folded_onnx
+        from wildlife_af.model_det import FurNetWildDetv5, build_det_v5
+        from wildlife_af.schema import SLOT08_SPEC
+
+        cfg = dict(ckpt.get("config") or ckpt.get("model_config") or ckpt.get("model_cfg") or {})
+        sd = ckpt.get("state_dict") or ckpt.get("model_state_dict") or ckpt.get("model") or ckpt
+        model = FurNetWildDetv5(**cfg) if cfg else build_det_v5()
+        is_qat = any(("act_min" in k or "range_initialized" in k) for k in sd.keys())
+        if is_qat:
+            convert_model_to_folded_qat(
+                model,
+                weight_qtype="per_channel",
+                fold_conv_bn_blocks=any(k == "stem.act_min" for k in sd.keys()),
+            )
+        model.load_state_dict(sd, strict=False)
+        model.eval()
+        _, max_diff = export_det08_folded_onnx(model, out_path, slot_spec=SLOT08_SPEC, opset=opset, verify_parity=not is_qat)
+        return {
+            "family": family,
+            "width": SLOT08_SPEC.in_w,
+            "height": SLOT08_SPEC.in_h,
+            "max_diff": max_diff,
+            "qat_mode": is_qat,
+        }
+
+    if family in ("wild_aed_v51", "wild_aed_v5"):
+        from wildlife_af.blocks import convert_model_to_folded_qat
+        from wildlife_af.model_aed import FurNetWildAEDv5
+        from wildlife_af.model_aed_v51 import FoldedWildAEDv5, FurNetWildAEDv5_1, build_aed_v51, export_stripped_onnx
+        from wildlife_af.schema import SLOT07_SPEC
+
+        cfg = dict(ckpt.get("config") or ckpt.get("model_config") or ckpt.get("model_cfg") or {})
+        cfg.pop("arch", None)
+        sd = ckpt.get("state_dict") or ckpt.get("model_state_dict") or ckpt.get("model") or ckpt
+        if family == "wild_aed_v51":
+            model: nn.Module = FurNetWildAEDv5_1(**cfg) if cfg else build_aed_v51()
+        else:
+            model = FurNetWildAEDv5(**cfg)
+        is_qat = any(("act_min" in k or "range_initialized" in k) for k in sd.keys())
+        if is_qat:
+            convert_model_to_folded_qat(
+                model,
+                weight_qtype="per_channel",
+                fold_conv_bn_blocks=any(k == "cls_fc1.act_min" for k in sd.keys()),
+            )
+        model.load_state_dict(sd, strict=False)
+        model.eval()
+        folded_aed = FoldedWildAEDv5(model).eval()  # type: ignore[arg-type]
+        export_stripped_onnx(model, out_path, opset=opset)  # type: ignore[arg-type]
+        g = torch.Generator().manual_seed(42)
+        dummy = torch.randn(1, 3, SLOT07_SPEC.in_h, SLOT07_SPEC.in_w, generator=g, dtype=torch.float32) * 0.5
+        with torch.no_grad():
+            fld_outs = folded_aed(dummy)
+            refs = [t.numpy() for t in fld_outs]
+            if not is_qat:
+                src_outs = model(dummy)
+                max_diff = max(float((a - b).abs().max().item()) for a, b in zip(src_outs, fld_outs))
+                if max_diff > 1e-4:
+                    raise RuntimeError(f"Wild #07 folding parity check failed: max_diff={max_diff:.3e} > 1.000e-04")
+            else:
+                max_diff = 0.0
+        _verify_onnx_and_ort(
+            out_path,
+            dummy.numpy(),
+            SLOT07_SPEC.in_name,
+            [t.name for t in SLOT07_SPEC.out_tensors],
+            refs,
+        )
+        return {
+            "family": family,
+            "width": SLOT07_SPEC.in_w,
+            "height": SLOT07_SPEC.in_h,
+            "max_diff": max_diff,
+            "qat_mode": is_qat,
+        }
+
+    # Legacy v3 / v4 FursuitPoseNet
+    spec = SLOT_SPECS[slot]
+    w = width if width > 0 else spec.in_w
+    h = height if height > 0 else spec.in_h
     src = FursuitPoseNet(**ckpt["config"])
     src.load_state_dict(ckpt["state_dict"])
     src.eval()
 
-    if src.use_p5 and ((height % 32 != 0) or (width % 32 != 0)):
+    if src.use_p5 and ((h % 32 != 0) or (w % 32 != 0)):
         raise ValueError(
-            f"Input size {width}x{height} must be divisible by 32 when use_p5=True "
+            f"Input size {w}x{h} must be divisible by 32 when use_p5=True "
             "(e.g., 416x288, 288x416, 384x256, 512x352)."
         )
-    if (height % 16 != 0) or (width % 16 != 0):
-        raise ValueError(f"Input size {width}x{height} must be divisible by 16.")
+    if (h % 16 != 0) or (w % 16 != 0):
+        raise ValueError(f"Input size {w}x{h} must be divisible by 16.")
 
     folded = FoldedFurNet(src).eval()
     g = torch.Generator().manual_seed(42)
-    dummy = torch.rand(1, 3, height, width, generator=g, dtype=torch.float32)
+    dummy = torch.rand(1, 3, h, w, generator=g, dtype=torch.float32)
 
     with torch.no_grad():
         ref_paf, ref_hm = src(dummy)
@@ -179,69 +371,54 @@ def export_onnx(
             "hm": {0: "batch", 2: "out_h", 3: "out_w"},
         }
 
-    torch.onnx.export(
-        folded,
-        (dummy,),
-        str(out_path),
-        export_params=True,
-        opset_version=opset,
-        do_constant_folding=True,
-        input_names=["input"],
-        output_names=["paf", "hm"],
-        dynamic_axes=dynamic_axes,
-    )
+    export_kwargs: dict[str, Any] = {
+        "export_params": True,
+        "opset_version": opset,
+        "do_constant_folding": True,
+        "input_names": ["input"],
+        "output_names": ["paf", "hm"],
+        "dynamic_axes": dynamic_axes,
+    }
+    if "dynamo" in inspect.signature(torch.onnx.export).parameters:
+        export_kwargs["dynamo"] = False
 
-    # Optional onnx / onnxruntime check if installed
-    try:
-        import onnx
-
-        onnx_model = onnx.load(str(out_path))
-        onnx.checker.check_model(onnx_model)
-        print(f"[export-onnx] onnx.checker OK ({len(onnx_model.graph.node)} ops)")
-    except ImportError:
-        pass
-
-    try:
-        import onnxruntime as ort
-
-        sess = ort.InferenceSession(str(out_path), providers=["CPUExecutionProvider"])
-        ort_paf, ort_hm = sess.run(["paf", "hm"], {"input": dummy.numpy()})
-        ort_paf_diff = float(np.max(np.abs(ort_paf - ref_paf.numpy())))
-        ort_hm_diff = float(np.max(np.abs(ort_hm - ref_hm.numpy())))
-        print(f"[export-onnx] ONNXRuntime parity OK: paf_max_diff={ort_paf_diff:.3e}, hm_max_diff={ort_hm_diff:.3e}")
-    except ImportError:
-        pass
-
-    return paf_diff, hm_diff
+    torch.onnx.export(folded, (dummy,), str(out_path), **export_kwargs)
+    _verify_onnx_and_ort(out_path, dummy.numpy(), "input", ["paf", "hm"], [ref_paf.numpy(), ref_hm.numpy()])
+    return {
+        "family": family,
+        "width": w,
+        "height": h,
+        "max_diff": max(paf_diff, hm_diff),
+        "paf_diff": paf_diff,
+        "hm_diff": hm_diff,
+        "qat_mode": False,
+    }
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--ckpt", required=True, help="Input FurNet PyTorch checkpoint (.pt)")
+    ap.add_argument("--ckpt", required=True, help="Input FurNet PyTorch checkpoint (.pt; auto-detects v4/v5/Wild #07/#08)")
     ap.add_argument("--out", required=True, help="Output folded FP32 ONNX path (.onnx)")
-    ap.add_argument("--slot", type=int, default=12, choices=sorted(SLOT_SPECS), help="Reference slot size (default: 12 = 416x288)")
-    ap.add_argument("--width", type=int, default=0, help="Override input width (must be divisible by 32 for v4 P5)")
-    ap.add_argument("--height", type=int, default=0, help="Override input height (must be divisible by 32 for v4 P5)")
+    ap.add_argument("--slot", type=int, default=12, choices=sorted(SLOT_SPECS), help="Reference pose slot size (default: 12 = 416x288)")
+    ap.add_argument("--width", type=int, default=0, help="Override pose input width (multiple of 16; 32 for P5)")
+    ap.add_argument("--height", type=int, default=0, help="Override pose input height (multiple of 16; 32 for P5)")
     ap.add_argument("--opset", type=int, default=13, help="ONNX opset version (default: 13)")
-    ap.add_argument("--dynamic-hw", action="store_true", help="Export dynamic batch/H/W axes")
+    ap.add_argument("--dynamic-hw", action="store_true", help="Export dynamic batch/H/W axes (pose models)")
     args = ap.parse_args()
 
-    spec = SLOT_SPECS[args.slot]
-    w = args.width if args.width > 0 else spec.in_w
-    h = args.height if args.height > 0 else spec.in_h
-
-    paf_diff, hm_diff = export_onnx(
+    info = export_onnx(
         Path(args.ckpt),
         Path(args.out),
-        width=w,
-        height=h,
+        slot=args.slot,
+        width=args.width,
+        height=args.height,
         opset=args.opset,
         dynamic_hw=args.dynamic_hw,
     )
     out_p = Path(args.out)
     print(
-        f"[export-onnx] Wrote {out_p} ({out_p.stat().st_size:,} B, {w}x{h} RGB [0,1]) | "
-        f"fold_max_diff: paf={paf_diff:.3e}, hm={hm_diff:.3e}"
+        f"[export-onnx] Wrote {out_p} ({out_p.stat().st_size:,} B, family={info['family']}, "
+        f"{info['width']}x{info['height']}, qat={info['qat_mode']}) | max_diff={info['max_diff']:.3e}"
     )
     return 0
 

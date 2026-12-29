@@ -520,8 +520,16 @@ class _FoldedPoseV5ExportNet(nn.Module):
         return paf, hm
 
 
-def build_folded_pose_v5_net(model: FurNetPoseV5, slot_spec: SlotSpec) -> _FoldedPoseV5ExportNet:
-    use_p5 = ((slot_spec.in_h // 16) % 2 == 0) and ((slot_spec.in_w // 16) % 2 == 0)
+def build_folded_pose_v5_net(
+    model: FurNetPoseV5,
+    slot_spec: SlotSpec,
+    *,
+    width: int | None = None,
+    height: int | None = None,
+) -> _FoldedPoseV5ExportNet:
+    in_w = int(width) if (width is not None and width > 0) else slot_spec.in_w
+    in_h = int(height) if (height is not None and height > 0) else slot_spec.in_h
+    use_p5 = ((in_h // 16) % 2 == 0) and ((in_w // 16) % 2 == 0)
     folded = _FoldedPoseV5ExportNet(model.cpu().eval(), use_p5=use_p5).eval()
     return folded
 
@@ -532,21 +540,38 @@ def export_pose_v5_folded_onnx(
     onnx_path: str | Path,
     *,
     opset_version: int = 13,
+    width: int | None = None,
+    height: int | None = None,
+    dynamic_hw: bool = False,
 ) -> Path:
     """Export a clean single-branch folded ONNX graph (`input[0] -> paf, hm`)."""
     import onnx
 
+    in_w = int(width) if (width is not None and width > 0) else slot_spec.in_w
+    in_h = int(height) if (height is not None and height > 0) else slot_spec.in_h
+    if (in_h % 16 != 0) or (in_w % 16 != 0):
+        raise ValueError(f"Input size {in_w}x{in_h} must be divisible by 16.")
+
     onnx_path = Path(onnx_path).resolve()
     onnx_path.parent.mkdir(parents=True, exist_ok=True)
     was_dev = next(model.parameters()).device
-    folded = build_folded_pose_v5_net(model, slot_spec)
-    dummy = torch.zeros(1, 3, slot_spec.in_h, slot_spec.in_w, dtype=torch.float32)
+    folded = build_folded_pose_v5_net(model, slot_spec, width=in_w, height=in_h)
+    dummy = torch.zeros(1, 3, in_h, in_w, dtype=torch.float32)
+
+    dynamic_axes = None
+    if dynamic_hw:
+        dynamic_axes = {
+            slot_spec.in_name: {0: "batch", 2: "height", 3: "width"},
+            slot_spec.paf_name: {0: "batch", 2: "out_h", 3: "out_w"},
+            slot_spec.hm_name: {0: "batch", 2: "out_h", 3: "out_w"},
+        }
 
     export_kwargs: dict[str, Any] = {
         "input_names": [slot_spec.in_name],
         "output_names": [slot_spec.paf_name, slot_spec.hm_name],
         "opset_version": opset_version,
         "do_constant_folding": True,
+        "dynamic_axes": dynamic_axes,
     }
     if "dynamo" in inspect.signature(torch.onnx.export).parameters:
         export_kwargs["dynamo"] = False

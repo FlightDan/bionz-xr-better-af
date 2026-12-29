@@ -42,7 +42,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from fursuit_pose.timvx_bridge import _win_to_wsl_path
+from fursuit_pose.timvx_bridge import run_nbg_batch
 from tools.nab_tool import parse_nab, parse_vpmn_info, sha256_bytes, validate_replacement_contract
 from wildlife_af.blocks import (
     IMAGENET_MEAN,
@@ -813,64 +813,8 @@ def run_nbg_batch_wsl(
     shards: int = 4,
     tag: str = "p3_train",
 ) -> list[list[np.ndarray]]:
-    """Run NCHW uint8 stimuli through WSL2 nbg_runner --batch staged in /tmp ext4."""
-    n_items = len(stimuli_u8)
-    n_shards = max(1, min(shards, n_items))
-
-    def _run_one(sid: int, idxs: list[int]) -> tuple[list[int], list[list[np.ndarray]]]:
-        tmp_base = REPO_ROOT / "work" / ".tmp_timvx"
-        tmp_base.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=str(tmp_base)) as td:
-            td_path = Path(td)
-            in_names: list[str] = []
-            out_paths: list[list[Path]] = []
-            for local_i, global_i in enumerate(idxs):
-                ip = td_path / f"in_{local_i:04d}.bin"
-                np.ascontiguousarray(stimuli_u8[global_i], dtype=np.uint8).tofile(ip)
-                in_names.append(ip.name)
-                out_paths.append([td_path / f"out_{local_i:04d}_{k}.bin" for k in range(len(output_shapes))])
-            wsl_stage = f"/tmp/{tag}_{os.getpid()}_{int(time.time() * 1000)}_{sid}"
-            wsl_td = _win_to_wsl_path(td_path)
-            wsl_nb = _win_to_wsl_path(nb_path)
-            sdk = "/home/cmtfly/a7cr-fursuit-af/third_party/TIM-VX/prebuilt-sdk/x86_64_linux"
-            ld_lib = f"/home/cmtfly/a7cr-fursuit-af/third_party/TIM-VX/build/install/lib:{sdk}/lib"
-            bin_path = "/home/cmtfly/a7cr-fursuit-af/bin/nbg_runner"
-            tsv_lines = [
-                "\t".join([f"{wsl_stage}/{in_names[li]}"] + [f"{wsl_stage}/{p.name}" for p in ops])
-                for li, ops in enumerate(out_paths)
-            ]
-            (td_path / "batch.tsv").write_bytes(("\n".join(tsv_lines) + "\n").encode("ascii"))
-            cmd = (
-                f"set -e; mkdir -p {wsl_stage}; "
-                f"cp {wsl_nb} {wsl_stage}/model.nb; "
-                f"cp {wsl_td}/in_*.bin {wsl_td}/batch.tsv {wsl_stage}/; "
-                f"VIVANTE_SDK_DIR={sdk} VSIMULATOR_CONFIG=VIP9000NANODI_PID0XD4 "
-                f"LD_LIBRARY_PATH={ld_lib} {bin_path} --nb {wsl_stage}/model.nb --batch {wsl_stage}/batch.tsv; "
-                f"cp {wsl_stage}/out_*.bin {wsl_td}/; rm -rf {wsl_stage}"
-            )
-            proc = subprocess.run(["wsl", "-e", "bash", "-lc", cmd], capture_output=True, text=True)
-            if proc.returncode != 0:
-                raise RuntimeError(f"WSL2 nbg_runner failed (shard {sid}):\n{proc.stdout}\n{proc.stderr}")
-            rows = [
-                [np.fromfile(p, dtype=np.uint8).reshape(sh) for p, sh in zip(ops, output_shapes)]
-                for ops in out_paths
-            ]
-            return idxs, rows
-
-    buckets: list[list[int]] = [[] for _ in range(n_shards)]
-    for i in range(n_items):
-        buckets[i % n_shards].append(i)
-    out_all: list[list[np.ndarray] | None] = [None] * n_items
-    if n_shards == 1:
-        _, rows = _run_one(0, buckets[0])
-        return rows
-    with ThreadPoolExecutor(max_workers=n_shards) as ex:
-        futs = [ex.submit(_run_one, sid, idxs) for sid, idxs in enumerate(buckets) if idxs]
-        for fut in futs:
-            idxs, rows = fut.result()
-            for gi, r in zip(idxs, rows):
-                out_all[gi] = r
-    return [r for r in out_all if r is not None]
+    """Run NCHW uint8 stimuli through nbg_runner --batch via shared timvx_bridge."""
+    return run_nbg_batch(nb_path, stimuli_u8, output_shapes, shards=shards, tag=tag)
 
 
 # ---------------------------------------------------------------------------

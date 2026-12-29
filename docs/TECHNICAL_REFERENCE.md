@@ -1,6 +1,6 @@
 # Sony α7CR (Ver. 2.01) NPU AI 对焦技术档案（本地永久归档）
 
-> 本文档完整沉淀了针对 **Sony α7CR（`ILCE-7CR` Ver. 2.01）** 方案 A（Fursuit + 真人联合姿态识别）的全部逆向事实、实测契约、算子边界、显存公式与固件集成规范。配合本仓库代码即可 **100% 脱离云端环境，在本地独立完成后续所有训练、量化、编译、审计与打包工作**。
+> 本文档完整沉淀了针对 **Sony α7CR（`ILCE-7CR` Ver. 2.01）** 人像/兽装姿态（`FurNet v4 / v5.0`，Slots `#12 / #13 / #1`）与原生野生动物/鸟类两阶段（`FurNet-Wild v5.1`，Slots `#07 / #08`）的全部逆向事实、实测 I/O 契约、算子边界、片上 VIP SRAM 数学公式、`GL.OCB_REMAP` 清洗规范与固件集成铁律。配合本仓库代码即可 **100% 脱离云端环境，在本地独立完成所有训练、量化、编译、审计与打包工作**。
 
 ---
 
@@ -92,7 +92,41 @@
 | `#13` | `input[0]` `[288, 416, 3, 1]` | `[36, 52, 40, 1]`, `scale=0.00726852472871542`, `zp=127` | `[36, 52, 19, 1]`, `scale=0.004256757441908121`, `zp=8` |
 | `#1` | `input[0]` `[512, 336, 3, 1]` | `[64, 42, 40, 1]`, `scale=0.007627484854310751`, `zp=127` | `[64, 42, 19, 1]`, `scale=0.0038414637092500925`, `zp=4` |
 
-*(注：导出时所有值硬编码于 [schema.py](../fursuit_pose/schema.py)，请勿手动修改。)*
+*(注：导出时所有值硬编码于 [fursuit_pose/schema.py](../fursuit_pose/schema.py)，请勿手动修改。)*
+
+### 2.4 野生动物 / 鸟类两阶段槽位（`#07` AED & `#08` Detector）精确 IEEE-754 float32 I/O 契约
+
+两个槽位分别对应 `AAAAABY.rsc`（动物/鸟类）、`AAAAABI.rsc`（鸟类）、`AAAAABQ.rsc`（动物），与人像槽位 `#12/#13`（`AAAAAAY.rsc`）完全隔离；所有参数均固化在 [wildlife_af/schema.py](../wildlife_af/schema.py) 与 [wildlife_af/anchor_codec08.py](../wildlife_af/anchor_codec08.py) 中：
+
+#### Slot `#07`：动物 / 鸟类眼部精修器（`aed_03_00_05_rc2_NHWC`，`128×128 RGB → 4 outputs`）
+
+- **输入 `IN[0]`**：`input[0]`，`dims_whcn = [128, 128, 3, 1]`，`UINT8` `AFFINE_ASYMM`，`RGB` 顺序，`scale = 0.007843137718737125`（`~1/127.5`），`zp = 127`（对应 `x_hw = (u8 - 127) * scale ∈ [-0.996, +1.004]`）。
+- **网格坐标映射**：`32×32` 热力图（`stride = 4`，`offset = 2.5`），网格 `(ix, iy)` 对应输入像素 `(4·ix + 2.5, 4·iy + 2.5)`；水平翻转交换 `ch0 <-> ch1`。
+
+| 输出索引 | 张量名 | `dims_whcn` | `scale` | `zp` | 语义 |
+|---:|---|---|---:|---:|---|
+| `OUT[0]` | `uid_95_out_0` | `[3, 1]` *(2D)* | `0.00390625` (`1/256`) | `0` | Softmax 类别概率 `[bg, mammal, bird]` |
+| `OUT[1]` | `uid_93_out_0` | `[32, 32, 3, 1]` | `0.003971159923821688` | `0` | Stride-4 热力图 `[viewer_left_eye, viewer_right_eye, nose_beak]` |
+| `OUT[2]` | `output[2]` | `[3, 1]` *(2D)* | `0.00390625` (`1/256`) | `0` | 未连接零占位桩（恒为 `[0, 0, 0]`） |
+| `OUT[3]` | `uid_94_out_0` | `[3, 1]` *(2D)* | `0.00390625` (`1/256`) | `0` | Sigmoid 关键点可见度 `[vis_ch0, vis_ch1, vis_ch2]` |
+
+#### Slot `#08`：多尺度动物 / 鸟类全图检测器（`dummy_network_name`，`320×320 RGB → 21 outputs`）
+
+- **输入 `IN[0]`**：`input[0]`，`dims_whcn = [320, 320, 3, 1]`，`UINT8` `AFFINE_ASYMM`，`RGB` 顺序，`scale = 0.007843137718737125`，`zp = 128`（对应 `x_hw = (u8 - 128) * scale ∈ [-1.004, +0.996]`）。
+- **6 尺度 Anchor 体系**：`S ∈ {40, 20, 10, 5, 3, 1}`，每尺度 `6` 组先验框（共 `12,810` anchors）；5 类别顺序为 `[0=bg, 1=bird_body, 2=bird_head, 3=animal_body, 4=animal_head]`。
+
+| 分支 | 输出索引 | 张量名 | `dims_whcn` | `scale` | `zp` | 语义 |
+|---|---|---|---|---:|---:|---|
+| 零占位桩 | `OUT[0, 7, 14]` | `output[0/7/14]` | `[1, 1, 6, 1]` | `0.00390625` | `0` | 恒零占位桩 |
+| 类别 Logits | `OUT[1..6]` | `uid_122..127_out_0` | `[S, S, 30, 1]` | `0.046875` | `128` | Anchor-major `(6, 5)` Softmax logits (`[-6.0, +5.953]`) |
+| 框回归 `S=40` | `OUT[8]` | `uid_128_out_0` | `[40, 40, 24, 1]` | `0.08275999873876572` | `129` | Anchor-major `(6, 4)` SSD `(tx, ty, tw, th)` |
+| 框回归 `S=20` | `OUT[9]` | `uid_129_out_0` | `[20, 20, 24, 1]` | `0.12763899564743042` | `147` | 同上 |
+| 框回归 `S=10` | `OUT[10]` | `uid_130_out_0` | `[10, 10, 24, 1]` | `0.12942799925804138` | `141` | 同上 |
+| 框回归 `S=5` | `OUT[11]` | `uid_131_out_0` | `[5, 5, 24, 1]` | `0.18838800489902496` | `145` | 同上 |
+| 框回归 `S=3` | `OUT[12]` | `uid_132_out_0` | `[3, 3, 24, 1]` | `0.20114700496196747` | `126` | 同上 |
+| 框回归 `S=1` | `OUT[13]` | `uid_133_out_0` | `[1, 1, 24, 1]` | `0.05602499842643738` | `195` | 同上 |
+| 前景 Objectness | `OUT[15..19]` | `uid_116..120_out_0` | **`[6, S, S, 1]`** *(转置)* | `0.00390625` | `0` | `Sigmoid → Transpose([2,0,1,3])` NHWC 布局 |
+| 前景 Objectness `S=1` | `OUT[20]` | `uid_121_out_0` | `[1, 1, 6, 1]` | `0.00390625` | `0` | `Sigmoid` 概率 |
 
 ---
 
@@ -166,10 +200,13 @@ $$\text{tensor\_bytes} = c_2 \times \left(\frac{H}{2}\right) \times \left(\frac{
 | **`v4` (`32,64,96,96, fpn=96`)** | `1,655,121` | `#12` | `1,177,344` | **`0x0`** | `0xfff00` | `0x200000` | `41 / 100` | PASS（比原厂小 `125 KB`） |
 | **`v4+p5+fg_aux` (`32,64,96,96, fpn=96, p5=64`)** | `1,931,427` *(导出剥离 `fg_aux`)* | `#12` / `#13` | `1,371,072` / `1,370,752` | **`0x0`** / **`0x0`** | `0xfff00` | `0x200000` | `47 / 120` | PASS（全图感受野且 `100.0% <= 1 LSB`） |
 | **`v4` (`32,40,96,96, fpn=96`)** | `1,599,201` | `#1` | `1,152,192` | **`0x0`** | `0xfff00` | `0x200000` | `41 / 129` | PASS（比原厂小 `102 KB` 且池归零） |
+| **`FurNet v5.0` (`QARepDBB + QAT`)** | 折叠后同 `v4+p5` | `#12` / `#13` | `~1,510,000` | **`0x0`** / **`0x0`** | `0xfff00` | `0x200000` | `47 / 120` | PASS（`qtype=2 + MSE`，`OCB=0`） |
+| 原厂 `default.nab`（野生动物基线） | — | `#07` / `#08` | `1,808,960` / `3,978,368` | `0x0` / `0x0` | `0xfff00` | `0x200000` | `46/91` / `87/162` | 基线（合计 `5.52 MiB`） |
+| **`FurNet-Wild v5.1` (`#07 wide` / `#08 RepBiFPN`)** | 导出剥离蒸馏头 | `#07` / `#08` | `~1.80 MiB` / `~2.36 MiB` | **`0x0`** / **`0x0`** | `0xfff00` | `0x200000` | `#08: 67 L` | PASS（双槽净减 **`1.36 MiB`**，`OCB=0`） |
 
 ---
 
-## 5. `v3` 与 `v4` 架构、NPU 算子边界与 `TVX1` 格式
+## 5. `v3 / v4 / v5` 架构演进、NPU 算子边界与 `TVX1` 格式
 
 ### 5.1 原厂算子扫描与为何不能直接上 YOLOv26 / Transformer
 
@@ -200,7 +237,15 @@ $$\text{tensor\_bytes} = c_2 \times \left(\frac{H}{2}\right) \times \left(\frac{
    - 支持 `--coco-neg-count` 自动抽取无人背景图作负样本，抑制空景误检。
    - 标配 `ModelEMA`（`--ema`）、CUDA `fp16`（`--amp`）、线性预热 + 余弦退火 LR、`--init-from` 两阶段微调（自动继承 Phase-1 `config`）及 `_best.pt` 最佳权重保存。
 
-### 5.3 `TVX1` 中间 DAG 二进制格式（[export_quant.py](../fursuit_pose/export_quant.py) ↔ [pose_nbg_compiler.cpp](../native/pose_nbg_compiler.cpp)）
+### 5.2.1 `v5.0 / Wild v5.1` 核心升级
+
+1. **`QARepDBBBlock` 五分支量化友好重参数化**（[wildlife_af/blocks.py](../wildlife_af/blocks.py)）：在 `3×3 + 1×1 + Identity` 基础上新增 `1×3` 与 `3×1` 条形卷积分支（专克前景树枝/铁丝网遮挡），并在分支求和后加入 `Post-Sum BN` 均衡逐通道动态范围，导出时 100% 无损折叠为单层 `3×3 Conv + bias + ReLU`。
+2. **尾段折叠图 `QAT`（`FusedQATConv2d` / `FusedQATLinearHead`）+ 逐通道 `SYMMETRIC_PER_CHANNEL`（`qtype=2`）+ `MSE` 激活截断**：先将 `QARepDBB + BN` 折叠为单卷积再执行 FP32 STE 量化感知微调；导出期全部 `Conv2d` 使用 `qtype=2` 逐通道 `INT8` 权重 + `INT32` 偏置。
+3. **`TIM-VX v1.1.34` `DeConv2d` `Ic != Oc` 硬件陷阱**：实测 `TIM-VX v1.1.34` 在 `DeConv2d` 满足 `Ic != Oc`（如人像 FPN 的 `64→32`、`96→48`）且启用 `qtype=2` 逐通道量化时会发生编译器崩溃；因此 [export_v5.py](../fursuit_pose/export_v5.py) 默认使用 `deconv_weight_qtype="auto_per_channel"`（`Ic == Oc` 用 `qtype=2`，`Ic != Oc` 自动回退 `UINT8 ASYMM`），而 `#08` `RepBiFPN` 的 `up5/up6/up7` 全部设计为 `Ic == Oc == neck_ch` 从而全线支持 `qtype=2`。
+4. **导出剥离式 `DINOv2-Large` MGD 与 `Self-EMA` 抗遮挡蒸馏**：在 `stride-8/16` 特征层挂载临时投影头对齐冻结 `DINOv2-Large` 语义与清晰→遮挡一致性，导出 `.tvx1 / .nb / .onnx` 时 100% 剥离，零运行时开销。
+5. **纯算子零池 `#08` 与亚像素 `#07`**：`#08` 采用首层 `stride=2` `32ch` 干路（`160×160×32 = 800 KiB` 避开 `320×320×C` 爆 SRAM）+ `RepBiFPN` + 紧头 `TAL` + `Sigmoid -> Transpose([2,0,1,3])` 精准匹配 `OUT[15..19]`；`#07` 引入局部 `5×5` `DSNT`、解耦负样本分类（`l_neg_cls = 0.0`）与 `OUT[3]` 可见度死区。
+
+### 5.3 `TVX1` 中间 DAG 二进制格式（[export_quant.py](../fursuit_pose/export_quant.py) / [wildlife_af/export_quant.py](../wildlife_af/export_quant.py) ↔ [pose_nbg_compiler.cpp](../native/pose_nbg_compiler.cpp)）
 
 - 文件头：`b"TVX1"` + `version:u32(1)` + `network_name:char[64]` + `num_tensors:u32` + `num_ops:u32` + `num_inputs:u32` + `num_outputs:u32`。
 - 张量表：`(id, name[64], attr[0=TRANSIENT,1=CONSTANT,2=INPUT,3=OUTPUT], dtype[0=FP32,1=FP16,2=UINT8,3=INT8,4=INT32], qtype[0=NONE,1=ASYMM,2=PER_CH], channel_dim:i32, ndim:u32, dims[6]:u32, num_scales:u32, scales[], zps[], data_bytes:u32, data[])`。
@@ -215,8 +260,12 @@ $$\text{tensor\_bytes} = c_2 \times \left(\frac{H}{2}\right) \times \left(\frac{
 | `5` | `Concat` | `[axis]`（WHCN 通道轴为 `2`） |
 | `6` | `AvgPool2d` | 同 `MaxPool2d` |
 | `7` | `DeConv2d` | `[oc, kw, kh, sw, sh, pl, pr, pt, pb, out_pad_w, out_pad_h, group]`（权重 dims **`(kw,kh,oc,ic)`**） |
-
-*(注：[pose_nbg_compiler.cpp](../native/pose_nbg_compiler.cpp) 当前已进一步扩展支持 `8=Sigmoid / 9=Softmax / 10=Reshape / 11=Transpose / 12=Add / 13=FullyConnected` 以覆盖 `#07/#08` 野生动物槽位。)*
+| `8` | `Sigmoid` | `[]`（用于 `#07` `OUT[3]` 与 `#08` `OUT[15..20]`） |
+| `9` | `Softmax` | `[beta_f32_bits, axis]`（用于 `#07` `OUT[0]`） |
+| `10` | `Reshape` | `[d0, d1, ...]`（TIM-VX WHCN 目标维度，用于 `#07` `[3,1]` 2D 输出） |
+| `11` | `Transpose` | `[p0, p1, ...]`（TIM-VX WHCN 置换，如 `[2,0,1,3]` 用于 `#08` `OUT[15..19]`） |
+| `12` | `Add` | `[]`（2 输入 1 输出逐元素加） |
+| `13` | `FullyConnected` | `[axis, weights]`（2 或 3 输入 1 输出） |
 
 ### 5.4 `TIM-VX v1.1.34` `GL.OCB_REMAP` 硬件寄存器覆写问题与无损清洗（实机铁律）
 

@@ -843,8 +843,22 @@ def export_model_to_nbg(
     return dag, log
 
 
+def is_v5_pose_checkpoint(ckpt: dict[str, Any]) -> bool:
+    """Return True if a loaded `.pt` checkpoint belongs to `FurNetPoseV5`."""
+    cfg = ckpt.get("config") or {}
+    sd = ckpt.get("state_dict") or {}
+    if "qat_mode" in cfg or "qat_out_qp" in cfg or "use_dino_distill" in cfg:
+        return True
+    return any(("rbr_1x3" in k or "post_bn" in k or "act_min" in k or "range_initialized" in k) for k in sd.keys())
+
+
 def load_checkpoint(ckpt_path: Path) -> FursuitPoseNet:
     ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    if is_v5_pose_checkpoint(ckpt):
+        raise TypeError(
+            f"{ckpt_path} is a FurNet v5.0 checkpoint (`FurNetPoseV5`); "
+            "use `fursuit_pose.model_v5.load_v5_checkpoint` or `python -m fursuit_pose.export_v5`."
+        )
     cfg = ckpt["config"]
     model = FursuitPoseNet(**cfg)
     model.load_state_dict(ckpt["state_dict"])
@@ -871,18 +885,37 @@ def _load_calib_images(calib_dir: Path | None, spec: SlotSpec, limit: int = 16) 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--ckpt", required=True, help="PyTorch checkpoint from train.py")
+    ap.add_argument("--ckpt", required=True, help="PyTorch checkpoint from train.py (v3/v4) or train_v5.py (v5.0)")
     ap.add_argument("--slots", default="12,13,1", help="Comma-separated slot IDs to export")
     ap.add_argument("--calib-dir", help="Optional calibration image directory")
     ap.add_argument("--calib-count", type=int, default=16)
     ap.add_argument("--out-dir", required=True, help="Output directory for slot_XX.nb files")
     args = ap.parse_args()
 
-    model = load_checkpoint(Path(args.ckpt))
+    ckpt_path = Path(args.ckpt)
+    raw_ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     calib_dir = Path(args.calib_dir) if args.calib_dir else None
 
+    if is_v5_pose_checkpoint(raw_ckpt):
+        from fursuit_pose.export_v5 import _load_calib_images as _load_v5_calib
+        from fursuit_pose.export_v5 import export_pose_v5_to_nbg
+        from fursuit_pose.model_v5 import load_v5_checkpoint
+
+        print(f"[export] Detected FurNet v5.0 checkpoint ({ckpt_path.name}); dispatching to per-channel+MSE export_v5 pipeline.")
+        v5_model, _ = load_v5_checkpoint(ckpt_path, map_location="cpu")
+        for s_str in args.slots.split(","):
+            sid = int(s_str.strip())
+            spec = SLOT_SPECS[sid]
+            calib = _load_v5_calib(calib_dir, spec, limit=args.calib_count)
+            out_nb = out_dir / f"slot_{sid:02d}.nb"
+            print(f"[export_v5] Compiling slot #{sid} ({spec.in_w}x{spec.in_h}, {spec.color_order}) -> {out_nb}")
+            _dag, _stats, log = export_pose_v5_to_nbg(v5_model, sid, out_nb, calib, validate=True)
+            print(log.strip())
+        return 0
+
+    model = load_checkpoint(ckpt_path)
     for s_str in args.slots.split(","):
         sid = int(s_str.strip())
         spec = SLOT_SPECS[sid]

@@ -108,10 +108,10 @@
 
 | Release 产物 | 格式与体积 | 适用场景 |
 |---|---:|---|
-| `FurNet-v5.0-{human,fursuit}-ilce7cr-v201-slot{12,13}.pt` | PyTorch FP32 (`~7.0 MB`) | 继续微调、扩展新题材、自定义分辨率 |
-| `FurNet-v5.0-{human,fursuit}-ilce7cr-v201-slot{12,13}.onnx` | 折叠 FP32 ONNX (`~6.8 MB`) | 跨机型重编译或其他 NPU（Acuity / RKNN / TensorRT / NCNN / ORT） |
-| `FurNet-v5.0-{human,fursuit}-ilce7cr-v201-slot{12,13}.nb` | `VPMN v1.15` (`~1.44 MiB`) | `ILCE-7CR Ver. 2.01` 及契约一致适配机型，人像/兽装槽位 `#12/#13` |
-| `slot_07_v5_1.nb` / `slot_08_v5_1.nb`（`FurNet-v5.1-Wild`） | `VPMN v1.15` (`1.80 / 2.36 MiB`) | `ILCE-7CR Ver. 2.01` 及契约一致适配机型，动物/鸟类槽位 `#07/#08`（双槽较原厂缩减 `24.6%`） |
+| `slot_{12,13}_furnet_v5_0_{human,fursuit}.nb` | `VPMN v1.15` (`~1.44 MiB`) | `ILCE-7CR Ver. 2.01` 及契约一致适配机型，人像/兽装槽位 `#12/#13` |
+| `slot_{07,08}_furnet_v5_1_wild.nb` | `VPMN v1.15` (`1.80 / 2.36 MiB`) | `ILCE-7CR Ver. 2.01` 及契约一致适配机型，动物/鸟类槽位 `#07/#08`（双槽较原厂缩减 `24.6%`） |
+| `FurNet-v5.0-{human,fursuit}-slot{12,13}.pt`<br>`FurNet-v5.1-wild-slot{07,08}.pt` | PyTorch FP32 (`~7.0 / 9.5–11.5 MB`) | 继续微调、扩展新题材、自定义分辨率 |
+| `FurNet-v5.0-{human,fursuit}-slot{12,13}.onnx`<br>`FurNet-v5.1-wild-slot{07,08}.onnx` | 折叠 FP32 ONNX (`~6.8 / 9.3–11.3 MB`) | 跨机型重编译或其他 NPU（Acuity / TIM-VX / RKNN / TensorRT / NCNN / ORT） |
 | `audit_report.json` + `SHA256SUMS.txt` | 审计报告与校验和 | 核验张量契约、零片外溢出、寄存器清洗与文件完整性 |
 
 ### 4.2 适配机型的无密钥本地校验回填
@@ -119,21 +119,21 @@
 使用纯标准库无密钥工具 [tools/nab_tool.py](tools/nab_tool.py)，可将从 **[GitHub Releases](https://github.com/FlightDan/bionz-xr-better-af/releases/latest)** 下载的 `.nb` 文件校验并回填至本人设备提取的明文 `default.nab`（默认严格校验张量契约、零片外溢出与寄存器清洗；动物/鸟类模式建议机身选择 **`动物/鸟类`** 档）：
 
 ```bash
-# 示例 1：仅替换人像 / 兽装槽位 (#12 / #13；纯真人请改用 -human-)
+# 示例 1：仅替换人像 / 兽装槽位 (#12 / #13；纯真人请改用 _human)
 python tools/nab_tool.py replace --nab default.nab --out custom_default.nab \
-  --slot 12=FurNet-v5.0-fursuit-ilce7cr-v201-slot12.nb \
-  --slot 13=FurNet-v5.0-fursuit-ilce7cr-v201-slot13.nb
+  --slot 12=slot_12_furnet_v5_0_fursuit.nb \
+  --slot 13=slot_13_furnet_v5_0_fursuit.nb
 
 # 示例 2：仅替换野生动物 / 鸟类槽位 (#07 / #08)
 python tools/nab_tool.py replace --nab default.nab --out custom_default.nab \
-  --slot 7=slot_07_v5_1.nb \
-  --slot 8=slot_08_v5_1.nb
+  --slot 7=slot_07_furnet_v5_1_wild.nb \
+  --slot 8=slot_08_furnet_v5_1_wild.nb
 
 # 示例 3：四槽组合替换 (#07 / #08 + #12 / #13)
 python tools/nab_tool.py replace --nab default.nab --out custom_default.nab \
-  --slot 7=slot_07_v5_1.nb --slot 8=slot_08_v5_1.nb \
-  --slot 12=FurNet-v5.0-fursuit-ilce7cr-v201-slot12.nb \
-  --slot 13=FurNet-v5.0-fursuit-ilce7cr-v201-slot13.nb
+  --slot 7=slot_07_furnet_v5_1_wild.nb --slot 8=slot_08_furnet_v5_1_wild.nb \
+  --slot 12=slot_12_furnet_v5_0_fursuit.nb \
+  --slot 13=slot_13_furnet_v5_0_fursuit.nb
 ```
 
 > **实机操作前必读**：写入相机前请务必阅读 [docs/TECHNICAL_REFERENCE.md](docs/TECHNICAL_REFERENCE.md#6-与-a7cr-hybrid-firmware方法-b集成及实机安全规范)，完成全量只读备份、恢复 `default.nab` 原厂权限与属主（`0644 / 57285:1000`），并失效 WBI4 休眠镜像后拔电池 ≥ 60 秒冷启动。严禁将 `ILCE-7CR Ver. 2.01` 的 `.nb` 直接刷入其他机型或不同固件版本。
@@ -147,19 +147,19 @@ python tools/nab_tool.py replace --nab default.nab --out custom_default.nab \
 2. **导出折叠后的标准 FP32 ONNX**：
    ```bash
    python tools/export_onnx.py \
-     --ckpt FurNet-v5.0-human-ilce7cr-v201-slot12.pt \
-     --out FurNet-v5.0-human-416x288.onnx \
+     --ckpt FurNet-v5.0-human-slot12.pt \
+     --out FurNet-v5.0-human-slot12.onnx \
      --slot 12
    ```
 3. **按目标契约重编译并审计**（在 [fursuit_pose/schema.py](fursuit_pose/schema.py) 或 [wildlife_af/schema.py](wildlife_af/schema.py) 中登记目标 `SlotSpec`）：
    ```bash
    python -m fursuit_pose.export_v5 \
-     --ckpt FurNet-v5.0-human-ilce7cr-v201-slot12.pt \
+     --ckpt FurNet-v5.0-human-slot12.pt \
      --slot 12 --calib-dir ./calib --calib-count 32 \
-     --out-nb ./compiled/slot_12.nb
+     --out-nb ./compiled/slot_12_furnet_v5_0_human.nb
    python tools/preview_and_audit.py audit-nb \
      --stock-nab /path/to/target_default.nab \
-     --slot 12=./compiled/slot_12.nb
+     --slot 12=./compiled/slot_12_furnet_v5_0_human.nb
    ```
 
 ### 4.4 基于 `FurNet` 继续微调
