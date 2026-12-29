@@ -5,7 +5,7 @@
 **Third-Party `FurNet` Human/Fursuit Pose & Wildlife AF Models and Vivante NPU Compilation Toolchain for BIONZ XR Cameras**
 
 <p>
-  <a href="#1-overview"><img src="https://img.shields.io/badge/Models-FurNet%20v5.0%20%26%20Wild%20v5.1-3D6599?style=flat-square" alt="Models: FurNet v5.0 & Wild v5.1" /></a>
+  <a href="#1-overview"><img src="https://img.shields.io/badge/Models-FurNet%20v5.0%20%26%20v5.1--Wild-3D6599?style=flat-square" alt="Models: FurNet v5.0 & v5.1-Wild" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-B54D4D?style=flat-square" alt="License: MITNC-1.0" /></a>
 </p>
 
@@ -28,7 +28,7 @@ The stock subject-recognition graphs in α7CR firmware are built on legacy archi
 - **Customizable `FurNet v5` Model Family**:
   - **`FurNet-v5.0-human` (Slots `#12 / #13`)**: Trained from scratch on COCO `train2017` and pure empty-scene negatives, advancing both landscape (`#12` instance recall `84.5% → 98.2%`) and portrait (`#13` portrait eyes `63.6% →` **`89.3%`**).
   - **`FurNet-v5.0-fursuit` (Slots `#12 / #13`)**: Fine-tuned for multi-style fursuit tracking while outperforming stock on humans, lifting unseen fursuit eye `PCK@20` from `30.2%` to **`81.6%`** and occluded fursuit eyes from `26.9%` to **`87.5%`**.
-  - **`FurNet-Wild-v5.1` (Slots `#08 → #07`)**: Native two-stage wildlife & bird AF upgrade (`#08` tight-head detector + `#07` sub-pixel eye refiner) raising live `mVal-90` end-to-end eye lock from `71.7%` to **`83.3%`**, and significantly enhancing recognition of tropical birds and wildlife.
+  - **`FurNet-v5.1-Wild` (Slots `#08 → #07`)**: Native two-stage wildlife & bird AF upgrade (`#08` head detection + `#07` sub-pixel eye recognition) raising live `mVal-90` end-to-end eye lock from `71.7%` to **`83.3%`**, and significantly enhancing recognition of tropical birds and wildlife.
 
 ---
 
@@ -64,7 +64,7 @@ All qualitative plates below are rendered directly from compiled `slot_12.nb` bi
 
 ### 2.4 Wildlife & Bird Two-Stage AF Evaluation
 
-#### 2.4.1 General Wildlife Capability & NPU Efficiency (`FurNet-Wild v5.1`, Slots `#08 → #07`)
+#### 2.4.1 General Wildlife Capability & NPU Efficiency (`FurNet-v5.1-Wild`, Slots `#08 → #07`)
 
 ![Figure 5: General Wildlife & Bird AF Capability and Live NPU Speed (Slots #08 -> #07)](docs/assets/benchmark_wildlife_general_v5_1.png)
 
@@ -84,7 +84,7 @@ All qualitative plates below are rendered directly from compiled `slot_12.nb` bi
 
 Pipeline: `PyTorch` (`FP16 AMP` + `ModelEMA`) → frozen `DINOv2-Large` cross-species distillation → folded-graph tail `QAT` & `QAT Soup` → static `8-bit` per-channel weights + `MSE` activation quantization → `VeriSilicon TIM-VX v1.1.34` (`VPMN v1.15`) compilation & live integer parity verification.
 
-| Dimension | Stock Baseline (`ILCE-7CR v2.01`) | **`FurNet v5.0 / Wild v5.1`** | Key Improvements |
+| Dimension | Stock Baseline (`ILCE-7CR v2.01`) | **`FurNet v5.0 / v5.1-Wild`** | Key Improvements |
 |---|---|---|---|
 | **Backbone & Re-Param** | `#12/#13`: 139 layers; `#08`: 87-layer SSD | **`QARepVGG + DBB`** (`1×3 / 3×1` anti-occlusion branches, losslessly folded to single `3×3 Conv`) | `#12/#13` reduced to 47 layers, `#08` to 67 layers & `37.7%` smaller with zero extra NPU ops |
 | **Multi-Scale & Heads** | Local `stride-8` / static SSD | `#12/#13` `Deconv FPN`; `#08` **`RepBiFPN` + tight-head `TAL`**; `#07` **local `5×5` `DSNT`** | Eliminates bloated boxes & close-up fragmentation; sharper sub-pixel eye lock |
@@ -95,7 +95,7 @@ Pipeline: `PyTorch` (`FP16 AMP` + `ModelEMA`) → frozen `DINOv2-Large` cross-sp
 ### 3.2 Training & Compilation Workflow
 
 - **`FurNet v5.0` (Slots `#12 / #13`)**: Stage 1 trains the human base from scratch on COCO `train2017` + pure negatives with export-stripped `DINOv2-Large` / occlusion distillation and folded-graph `QAT`; Stage 2 fine-tunes multi-style fursuits using automated body pre-labels and refined head/neck annotations.
-- **`FurNet-Wild v5.1` (Slots `#08 → #07`)**: `#08` trains a pan-species tight-head detector with `Anti-Twig` occlusion augmentation and `TAL`; `#07` trains a sub-pixel eye refiner using decoupled negative classification, visibility deadzone, `Self-EMA` twig distillation, and `5×5 DSNT`.
+- **`FurNet-v5.1-Wild` (Slots `#08 → #07`)**: `#08` trains a pan-species head detector with `Anti-Twig` occlusion augmentation and `TAL`; `#07` trains a sub-pixel eye recognizer using decoupled negative classification, visibility deadzone, `Self-EMA` twig distillation, and `5×5 DSNT`.
 - **Compiler Extensions & Safety Audit**: [native/pose_nbg_compiler.cpp](native/pose_nbg_compiler.cpp) adds per-channel quantization and `#07/#08` output ops, and strips hardcoded `TIM-VX v1.1.34` `GL.OCB_REMAP` boilerplate from non-init ops so global SRAM remap registers are never clobbered. Every binary passes emulator parity and [tools/nab_tool.py](tools/nab_tool.py) contract checks before local repacking.
 
 ---
@@ -111,7 +111,7 @@ All standalone checkpoints and compiled binaries are hosted on **[GitHub Release
 | `FurNet-v5.0-{human,fursuit}-ilce7cr-v201-slot{12,13}.pt` | PyTorch FP32 (`~7.0 MB`) | Fine-tuning, custom subjects, custom resolutions |
 | `FurNet-v5.0-{human,fursuit}-ilce7cr-v201-slot{12,13}.onnx` | Folded FP32 ONNX (`~6.8 MB`) | Cross-camera recompilation or other NPUs (Acuity / RKNN / TensorRT / NCNN / ORT) |
 | `FurNet-v5.0-{human,fursuit}-ilce7cr-v201-slot{12,13}.nb` | `VPMN v1.15` (`~1.44 MiB`) | `ILCE-7CR Ver. 2.01` and contract-compatible bodies, human/fursuit slots `#12/#13` |
-| `slot_07_v5_1.nb` / `slot_08_v5_1.nb` (`FurNet-Wild v5.1`) | `VPMN v1.15` (`1.80 / 2.36 MiB`) | `ILCE-7CR Ver. 2.01` and contract-compatible bodies, wildlife/bird slots `#07/#08` (`-24.6%` vs stock pair) |
+| `slot_07_v5_1.nb` / `slot_08_v5_1.nb` (`FurNet-v5.1-Wild`) | `VPMN v1.15` (`1.80 / 2.36 MiB`) | `ILCE-7CR Ver. 2.01` and contract-compatible bodies, wildlife/bird slots `#07/#08` (`-24.6%` vs stock pair) |
 | `audit_report.json` + `SHA256SUMS.txt` | Audit & Checksums | Verifies tensor contracts, zero off-chip spill, register sanitization, and SHA-256 |
 
 ### 4.2 Keyless Local Repacking for Supported Cameras
@@ -183,7 +183,7 @@ Additional documentation (currently in Chinese):
 
 ### 4.5 Roadmap
 
-- [x] **Native Wildlife & Bird Two-Stage Upgrade (`FurNet-Wild v5.1`, `#07 + #08`)**
+- [x] **Native Wildlife & Bird Two-Stage Upgrade (`FurNet-v5.1-Wild`, `#07 + #08`)**
 - [x] **`v5` Stack Backport to Human & Fursuit Slots (`FurNet v5.0`, `#12 + #13`)**
 - [ ] **Additional Native Subject Categories**: Extend the `v5` training methodology to insect and vehicle (car/train/airplane) slots.
 - [ ] **Automated Cross-Camera Contract Tooling**: Automatically parse target `default.nab` quantization contracts from other BIONZ XR bodies and generate matching `SlotSpec` and export configs.

@@ -5,7 +5,7 @@
 **面向搭载 BIONZ XR 微单平台的 `FurNet` 姿态与野生动物对焦模型及 NPU 编译工具链**
 
 <p>
-  <a href="#1-简述"><img src="https://img.shields.io/badge/Models-FurNet%20v5.0%20%26%20Wild%20v5.1-3D6599?style=flat-square" alt="Models: FurNet v5.0 & Wild v5.1" /></a>
+  <a href="#1-简述"><img src="https://img.shields.io/badge/Models-FurNet%20v5.0%20%26%20v5.1--Wild-3D6599?style=flat-square" alt="Models: FurNet v5.0 & v5.1-Wild" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-B54D4D?style=flat-square" alt="License: MITNC-1.0" /></a>
 </p>
 
@@ -28,7 +28,7 @@
 - **可定制的 `FurNet v5` 模型家族**：
   - **`FurNet-v5.0-human`（Slots `#12 / #13`）**：仅使用 COCO `train2017` 与纯空景负样本从零训练，全面提升横竖屏真人头颈眼耳及躯干召回（`#12` 实例召回 `84.5% → 98.2%`，`#13` 竖屏眼部 `63.6% →` **`89.3%`**）。
   - **`FurNet-v5.0-fursuit`（Slots `#12 / #13`，兽装微调）**：在保持真人表现全面优于原厂的前提下，原生支持多风格兽装追焦，未见兽装眼部 `PCK@20` 由原厂 `30.2%` 提升至 **`81.6%`**，遮挡兽装眼部由 `26.9%` 提升至 **`87.5%`**。
-  - **`FurNet-Wild-v5.1`（Slots `#08 → #07`，原生动物/鸟类两阶段）**：`#08` 紧头检测器与 `#07` 亚像素眼部精修器协同升级，在 `mVal-90` 实机评测中将端到端锁眼由原厂 `71.7%` 提升至 **`83.3%`**，并显著增强了热带鸟/动物的识别能力。
+  - **`FurNet-v5.1-Wild`（Slots `#08 → #07`，原生动物/鸟类两阶段）**：`#08` 头部探测与 `#07` 亚像素眼部识别协同升级，在 `mVal-90` 实机评测中将端到端锁眼由原厂 `71.7%` 提升至 **`83.3%`**，并显著增强了热带鸟/动物的识别能力。
 
 ---
 
@@ -64,7 +64,7 @@
 
 ### 2.4 野生动物与鸟类两阶段评测
 
-#### 2.4.1 常规鸟兽识别能力与实机 NPU 推理效率（`FurNet-Wild v5.1`，Slots `#08 → #07`）
+#### 2.4.1 常规鸟兽识别能力与实机 NPU 推理效率（`FurNet-v5.1-Wild`，Slots `#08 → #07`）
 
 ![图 5：野生动物与鸟类通用对焦能力及实机 NPU 推理耗时（Slots #08 → #07）](docs/assets/benchmark_wildlife_general_v5_1_zh.png)
 
@@ -84,7 +84,7 @@
 
 核心链路：`PyTorch`（`FP16 AMP` + `ModelEMA`）→ 冻结 `DINOv2-Large` 跨物种特征蒸馏 → 折叠图尾段 `QAT` & `QAT Soup` → 静态 `8-bit` 逐通道权重 + `MSE` 激活量化 → `VeriSilicon TIM-VX v1.1.34`（`VPMN v1.15`）编译与实机整数仿真对齐。
 
-| 维度 | 原厂基线（ILCE-7CR v2.01） | **`FurNet v5.0 / Wild v5.1`** | 核心改进 |
+| 维度 | 原厂基线（ILCE-7CR v2.01） | **`FurNet v5.0 / v5.1-Wild`** | 核心改进 |
 |---|---|---|---|
 | **骨干与重参数化** | `#12/#13` 139 层；`#08` 87 层 SSD | **`QARepVGG + DBB`**（含 `1×3 / 3×1` 条形抗遮挡分支，导出无损折叠为单 `3×3 Conv`） | `#12/#13` 精简至 47 层、`#08` 降至 67 层且体积缩减 `37.7%`，零额外算子开销 |
 | **多尺度与解码头** | `stride-8` 局部卷积 / 静态 SSD | `#12/#13` `Deconv FPN`；`#08` **`RepBiFPN` + 紧头 `TAL`**；`#07` **局部 `5×5` `DSNT`** | 消除大框吸背景与特写断连，亚像素眼部定位更稳 |
@@ -95,7 +95,7 @@
 ### 3.2 训练与编译流程
 
 - **`FurNet v5.0`（Slots `#12 / #13`）**：阶段 1 基于 COCO `train2017` 与纯空景负样本从零训练真人底座（挂载导出剥离式 `DINOv2-Large` 与遮挡蒸馏，尾段执行折叠图 `QAT`）；阶段 2 结合自动预标与头颈人工精修微调多风格兽装。
-- **`FurNet-Wild v5.1`（Slots `#08 → #07`）**：`#08` 基于跨物种鸟兽语料与 `Anti-Twig` 遮挡增强训练紧头检测器；`#07` 结合解耦负样本分类、可见度死区、`Self-EMA` 隔枝蒸馏与 `5×5 DSNT` 训练亚像素眼部精修器。
+- **`FurNet-v5.1-Wild`（Slots `#08 → #07`）**：`#08` 基于跨物种鸟兽语料与 `Anti-Twig` 遮挡增强训练头部探测模型；`#07` 结合解耦负样本分类、可见度死区、`Self-EMA` 隔枝蒸馏与 `5×5 DSNT` 训练亚像素眼部识别模型。
 - **编译器扩展与安全审计**：[native/pose_nbg_compiler.cpp](native/pose_nbg_compiler.cpp) 原生支持逐通道量化及 `#07/#08` 输出算子，并自动剥离 `TIM-VX v1.1.34` 非初始化算子中的 `GL.OCB_REMAP` 模板以防覆写全局 SRAM 寄存器；产物经实机仿真对齐与 [tools/nab_tool.py](tools/nab_tool.py) 契约审计后方可本地回填。
 
 ---
@@ -111,7 +111,7 @@
 | `FurNet-v5.0-{human,fursuit}-ilce7cr-v201-slot{12,13}.pt` | PyTorch FP32 (`~7.0 MB`) | 继续微调、扩展新题材、自定义分辨率 |
 | `FurNet-v5.0-{human,fursuit}-ilce7cr-v201-slot{12,13}.onnx` | 折叠 FP32 ONNX (`~6.8 MB`) | 跨机型重编译或其他 NPU（Acuity / RKNN / TensorRT / NCNN / ORT） |
 | `FurNet-v5.0-{human,fursuit}-ilce7cr-v201-slot{12,13}.nb` | `VPMN v1.15` (`~1.44 MiB`) | `ILCE-7CR Ver. 2.01` 及契约一致适配机型，人像/兽装槽位 `#12/#13` |
-| `slot_07_v5_1.nb` / `slot_08_v5_1.nb`（`FurNet-Wild v5.1`） | `VPMN v1.15` (`1.80 / 2.36 MiB`) | `ILCE-7CR Ver. 2.01` 及契约一致适配机型，动物/鸟类槽位 `#07/#08`（双槽较原厂缩减 `24.6%`） |
+| `slot_07_v5_1.nb` / `slot_08_v5_1.nb`（`FurNet-v5.1-Wild`） | `VPMN v1.15` (`1.80 / 2.36 MiB`) | `ILCE-7CR Ver. 2.01` 及契约一致适配机型，动物/鸟类槽位 `#07/#08`（双槽较原厂缩减 `24.6%`） |
 | `audit_report.json` + `SHA256SUMS.txt` | 审计报告与校验和 | 核验张量契约、零片外溢出、寄存器清洗与文件完整性 |
 
 ### 4.2 适配机型的无密钥本地校验回填
@@ -183,7 +183,7 @@ python -m fursuit_pose.train_v5 \
 
 ### 4.5 Roadmap
 
-- [x] **原生动物 / 鸟类两阶段升级（`FurNet-Wild v5.1`，`#07 + #08`）**
+- [x] **原生动物 / 鸟类两阶段升级（`FurNet-v5.1-Wild`，`#07 + #08`）**
 - [x] **`v5` 技术栈反哺人像与兽装槽位（`FurNet v5.0`，`#12 + #13`）**
 - [ ] **更多原生识别品类扩展**：探索将 `v5` 训练方法论扩展至昆虫、交通工具（汽车/火车/飞机）等其余原生槽位。
 - [ ] **全自动跨机身契约生成工具**：自动解析其他 BIONZ XR 机型的 `default.nab` 量化契约并一键生成对应 `SlotSpec` 与导出配置。
