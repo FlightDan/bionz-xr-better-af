@@ -185,6 +185,7 @@ Additional documentation (currently in Chinese):
 
 - [x] **Native Wildlife & Bird Two-Stage Upgrade (`FurNet-v5.1-Wild`, `#07 + #08`)**
 - [x] **`v5` Stack Backport to Human & Fursuit Slots (`FurNet v5.0`, `#12 + #13`)**
+- [ ] **Hard-Regime & Portrait Accuracy Push (`v5.2 / v6.0`)**: Collect targeted dark-coat wildlife and portrait data for a dedicated retraining cycle to improve low-light dark-coat head detection & dark hard-negative suppression (currently `blind_dark` `51.5%` head recall and `13.3%` dark hard-neg FPR) and narrow `FurNet-v5.0-fursuit`'s portrait `#13` human eye-lock gap vs `FurNet-v5.0-human` (`69.7%` vs `89.3%`, already above `63.6%` stock).
 - [ ] **Additional Native Subject Categories**: Extend the `v5` training methodology to insect and vehicle (car/train/airplane) slots.
 - [ ] **Automated Cross-Camera Contract Tooling**: Automatically parse target `default.nab` quantization contracts from other BIONZ XR bodies and generate matching `SlotSpec` and export configs.
 
