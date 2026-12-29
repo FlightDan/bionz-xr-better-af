@@ -9,7 +9,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-B54D4D?style=flat-square" alt="License: MITNC-1.0" /></a>
 </p>
 
-**[简体中文](README.md)** · **[Benchmarks](#2-quantitative-benchmarks)** · **[Pose Wireframes](#23-human--fursuit-qualitative-comparisons)** · **[Wildlife AF](#24-wildlife--bird-two-stage-af-evaluation)** · **[Architecture](#3-architecture--training-pipeline)** · **[Porting & Fine-Tuning](#4-porting-furnet-to-other-cameras-and-fine-tuning)** · **[Roadmap](#44-roadmap)**
+**[简体中文](README.md)** · **[Benchmarks](#2-quantitative-benchmarks)** · **[Pose Wireframes](#23-human--fursuit-qualitative-comparisons)** · **[Wildlife AF](#24-wildlife--bird-two-stage-af-evaluation)** · **[Architecture](#3-architecture--training-pipeline)** · **[Usage & Fine-Tuning](#4-usage--fine-tuning)** · **[Local Repacking](#42-keyless-local-repacking-for-supported-cameras)** · **[Releases](https://github.com/FlightDan/bionz-xr-better-af/releases)** · **[Roadmap](#45-roadmap)**
 
 </div>
 
@@ -122,15 +122,15 @@ End-to-end pipeline: `PyTorch` (`FP16 AMP` + `ModelEMA` + `Warmup-Cosine`) → o
 - **`FurNet-Wild v5.1` Native Wildlife / Bird Cascade (Slots `#07 / #08`)**:
   - **Slot `#08` Tight-Head Detector**: Trained on `118,863` pan-species frames (`Birds-525`, `AnimalWeb-332`, `AP-10K`, `#07`-tightened `COCO-Wild`) with `Anti-Twig` occlusion, dark-fur/camouflage photometric augmentation, tight-head `TAL`, frozen-neck 3-band head recalibration, and `QAT Soup`.
   - **Slot `#07` Sub-Pixel Eye Refiner (`wide`)**: Trained on `104,794` head crops and visually audited hard cases using decoupled `l_neg_cls = 0.0` (eliminating vibrant-bird species collapse), `OUT[3]` visibility deadzone, `6×` clean→twig `Self-EMA` distillation, and local `5×5` `DSNT`.
-- **Compiler Extensions, `GL.OCB_REMAP` Sanitization & Keyless Repacking**: [native/pose_nbg_compiler.cpp](native/pose_nbg_compiler.cpp) natively supports `SYMMETRIC_PER_CHANNEL`, `Reshape`, `Transpose (Permute)`, and `Sigmoid` to satisfy the exact binary contracts of `#07` (including `ndim=2` `[3,1]` outputs) and `#08` (21 outputs including `[6,S,S,1]` transposed objectness tensors), and automatically strips the 24-byte `TIM-VX v1.1.34` `GL.OCB_REMAP` (`0x08010E4E/4F/50`) boilerplate from non-init `SH/NN/TP` command buffers so on-camera global NPU SRAM remap registers are never clobbered. Every binary is audited via `nbg_runner` and [tools/nab_tool.py](tools/nab_tool.py) (enforcing `ocb_remap_op_clobbers == 0`) before local keyless repacking into a user-supplied plaintext `default.nab`.
+- **Compiler Extensions, `GL.OCB_REMAP` Sanitization & [Keyless Repacking](#42-keyless-local-repacking-for-supported-cameras)**: [native/pose_nbg_compiler.cpp](native/pose_nbg_compiler.cpp) natively supports `SYMMETRIC_PER_CHANNEL`, `Reshape`, `Transpose (Permute)`, and `Sigmoid` to satisfy the exact binary contracts of `#07` (including `ndim=2` `[3,1]` outputs) and `#08` (21 outputs including `[6,S,S,1]` transposed objectness tensors), and automatically strips the 24-byte `TIM-VX v1.1.34` `GL.OCB_REMAP` (`0x08010E4E/4F/50`) boilerplate from non-init `SH/NN/TP` command buffers so on-camera global NPU SRAM remap registers are never clobbered. Every binary is audited via `nbg_runner` and [tools/nab_tool.py](tools/nab_tool.py) (enforcing `ocb_remap_op_clobbers == 0`) before local keyless repacking into a user-supplied plaintext `default.nab`.
 
 ---
 
-## 4. Porting FurNet to Other Cameras and Fine-Tuning
+## 4. Usage & Fine-Tuning
 
 ### 4.1 Release Artifacts (Hosted on GitHub Releases)
 
-To keep the Git repository lightweight, all standalone model checkpoints and compiled binaries are distributed via **GitHub Releases** (bundled with `audit_report.json`, `SHA256SUMS.txt`, and `LICENSE`):
+To keep the Git repository lightweight, all standalone model checkpoints and compiled binaries are distributed via **[GitHub Releases](https://github.com/FlightDan/bionz-xr-better-af/releases)** (latest stable: **[v5.0.0](https://github.com/FlightDan/bionz-xr-better-af/releases/tag/v5.0.0)**, bundled with `audit_report.json`, `SHA256SUMS.txt`, and `LICENSE`):
 
 Neither this repository nor its Release artifacts contain any Sony proprietary or copyrighted code, firmware binaries, `default.nab` containers, or stock model weights.
 
@@ -142,9 +142,33 @@ Neither this repository nor its Release artifacts contain any Sony proprietary o
 | `slot_07_v5_1.nb` / `slot_08_v5_1.nb` (`FurNet-Wild v5.1`) | `VPMN v1.15` (`1.80 / 2.36 MiB`) | For ILCE-7CR Ver. 2.01 and other potentially compatible models (wildlife/bird slots `#07/#08`, `-1.36 MiB` vs stock pair) |
 | `audit_report.json` + `SHA256SUMS.txt` | Audit & Checksums | Verifies tensor shapes, `scale/zp`, `pool_size = 0x0`, `ocb_remap_op_clobbers = 0`, `<= 2 LSB` parity, and SHA-256 integrity |
 
-> **Deployment Note**: Using the pure-stdlib, keyless `tools/nab_tool.py replace` tool, users can selectively replace `[12, 13]` (Human/Fursuit only), `[7, 8]` (Wildlife/Bird only), or `[7, 8, 12, 13]` (isolated full upgrade). For mixed or small wildlife subjects, selecting the camera's **`Animal/Bird`** recognition mode provides the broadest lock coverage.
+> **Downloads & Quick Guide**: Visit **[GitHub Releases (v5.0.0)](https://github.com/FlightDan/bionz-xr-better-af/releases/tag/v5.0.0)** for the quick download guide and release binaries, then follow **[4.2 Keyless Local Repacking for Supported Cameras](#42-keyless-local-repacking-for-supported-cameras)** below to verify and repack locally.
 
-### 4.2 Adapting to Other BIONZ XR Bodies or Embedded NPUs
+### 4.2 Keyless Local Repacking for Supported Cameras
+
+For verified **Sony α7CR (`ILCE-7CR`) Ver. 2.01** hardware (and any other potentially compatible bodies sharing the exact same quantization contract), use the pure-stdlib, keyless [tools/nab_tool.py](tools/nab_tool.py) utility to verify and repack `.nb` binaries downloaded from **[GitHub Releases](https://github.com/FlightDan/bionz-xr-better-af/releases/latest)** into a plaintext `default.nab` lawfully extracted from your own camera. Strict contract checks (`dims`, `scale/zp`, `hw_target = 0xd4`, `pool_size = 0x0`, `ocb_remap_op_clobbers = 0`) are enforced by default. You may selectively replace `[12, 13]` (Human/Fursuit only), `[7, 8]` (Wildlife/Bird only; selecting the camera's **`Animal/Bird`** recognition mode provides the broadest lock coverage), or `[7, 8, 12, 13]` (isolated 4-slot upgrade):
+
+```bash
+# Example 1: Human / Fursuit slots only (#12 / #13; use FurNet-v5.0-human-ilce7cr-v201-slot{12,13}.nb for human-only)
+python tools/nab_tool.py replace --stock default.nab --out custom_default.nab \
+  --slot 12=FurNet-v5.0-fursuit-ilce7cr-v201-slot12.nb \
+  --slot 13=FurNet-v5.0-fursuit-ilce7cr-v201-slot13.nb
+
+# Example 2: Wildlife / Bird slots only (#07 / #08)
+python tools/nab_tool.py replace --stock default.nab --out custom_default.nab \
+  --slot 7=slot_07_v5_1.nb \
+  --slot 8=slot_08_v5_1.nb
+
+# Example 3: Isolated 4-slot upgrade (#07 / #08 + #12 / #13)
+python tools/nab_tool.py replace --stock default.nab --out custom_default.nab \
+  --slot 7=slot_07_v5_1.nb --slot 8=slot_08_v5_1.nb \
+  --slot 12=FurNet-v5.0-fursuit-ilce7cr-v201-slot12.nb \
+  --slot 13=FurNet-v5.0-fursuit-ilce7cr-v201-slot13.nb
+```
+
+> **Important Before Flashing**: Read [docs/TECHNICAL_REFERENCE.md](docs/TECHNICAL_REFERENCE.md#6-与-a7cr-hybrid-firmware方法-b集成及实机安全规范) first. Always create a full read-only factory backup, restore stock `default.nab` inode permissions and ownership (`0644 / 57285:1000`), invalidate the WBI4 hibernation image, and remove the battery for ≥ 60 s for a cold boot. Never flash `ILCE-7CR Ver. 2.01` `.nb` binaries directly onto other camera models or different firmware versions.
+
+### 4.3 Adapting to Other BIONZ XR Bodies or Embedded NPUs
 
 Different BIONZ XR models or firmware revisions may differ in input resolution, quantization `scale/zp`, Vivante `hw_target` PID, or `VPMN` version. Recommended porting flow:
 
@@ -167,7 +191,7 @@ Different BIONZ XR models or firmware revisions may differ in input resolution, 
      --stock-nab /path/to/target_default.nab --slot 12 --nb ./compiled/slot_12.nb
    ```
 
-### 4.3 Fine-Tuning on Custom Subjects
+### 4.4 Fine-Tuning on Custom Subjects
 
 To adapt `FurNet` to custom domains (specialized subjects, pets, sports, or new occlusions), start from the clean human base `FurNet-v5.0-human` (`fursuit_pose/train_v5.py`) or extend the wildlife pipeline under `wildlife_af/` (`train_aed_v51.py` / `train_det.py`), mixing regular positives with pure empty-scene negatives to prevent forgetting:
 
@@ -185,7 +209,7 @@ Additional documentation (currently in Chinese):
 - Full local environment setup, training hyperparameters, and compilation guide: [HANDOFF.md](HANDOFF.md)
 - Complete 17-slot quantization contract, SRAM formulas, and reverse-engineering reference: [docs/TECHNICAL_REFERENCE.md](docs/TECHNICAL_REFERENCE.md)
 
-### 4.4 Roadmap
+### 4.5 Roadmap
 
 - [x] **Native Wildlife & Bird Two-Stage Upgrade (`FurNet-Wild v5.1`, `#07 + #08`)**: Completed `QARepVGG+DBB`, `DINOv2-L` MGD distillation, Anti-Twig synthesis, tight-head `TAL`, and live `VIP9000NANODI` verification.
 - [x] **`v5` Stack Backport to Human & Fursuit Slots (`FurNet v5.0`, `#12 + #13`)**: Completed landscape/portrait `clean 1+2+3+4` upgrade with major gains on `#13` portrait eyes and occluded fursuits.

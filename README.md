@@ -9,7 +9,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-B54D4D?style=flat-square" alt="License: MITNC-1.0" /></a>
 </p>
 
-**[English](README_EN.md)** · **[对比跑分](#2-对比跑分)** · **[人像/兽装线框](#23-人像与兽装定性线框对比)** · **[野生动物评测](#24-野生动物与鸟类两阶段评测)** · **[技术栈与架构](#3-技术栈与训练方法)** · **[适配更多机型与微调](#4-如何使用-furnet-产物适配更多机型或继续微调)** · **[Roadmap](#44-roadmap)**
+**[English](README_EN.md)** · **[对比跑分](#2-对比跑分)** · **[人像/兽装线框](#23-人像与兽装定性线框对比)** · **[野生动物评测](#24-野生动物与鸟类两阶段评测)** · **[技术栈与架构](#3-技术栈与训练方法)** · **[使用与微调](#4-如何使用和继续微调)** · **[本地回填](#42-适配机型的无密钥本地校验回填)** · **[Releases](https://github.com/FlightDan/bionz-xr-better-af/releases)** · **[Roadmap](#45-roadmap)**
 
 </div>
 
@@ -122,15 +122,15 @@
 - **`FurNet-Wild v5.1` 动物/鸟类原生两阶段（Slots `#07 / #08`）**：
   - **Slot `#08` 全图紧头检测器**：在 `118,863` 张跨物种百科语料（`Birds-525`、`AnimalWeb-332`、`AP-10K`、`COCO-Wild` 经 `#07` 紧头校准与去重）上引入 `Anti-Twig` 穿眼遮挡、暗色伪装与边缘截断增强，结合紧头 `TAL`、冻结颈部三频段头框再校准与 `QAT Soup` 导出。
   - **Slot `#07` 亚像素眼部精修器**：在 `104,794` 条多物种头部裁剪与人工复审难例上，采用解耦 `l_neg_cls = 0.0`（彻底消除异域彩鸟类别塌陷）、`OUT[3]` 可见度死区、`6×` 清晰→隔枝 `Self-EMA` 蒸馏与局部 `5×5` `DSNT` 亚像素监督训练 `wide` 零池模型。
-- **编译器扩展、`GL.OCB_REMAP` 清洗与无密钥回填**：在 [native/pose_nbg_compiler.cpp](native/pose_nbg_compiler.cpp) 中原生支持 `SYMMETRIC_PER_CHANNEL`、`Reshape`、`Transpose (Permute)` 与 `Sigmoid` 以完整覆盖 `#07`（`[3,1]` 二维输出）及 `#08`（21 输出含 `[6,S,S,1]` NHWC 置信度转置）二进制契约，并自动无损剥离 `TIM-VX v1.1.34` 在 `op[1..N-1]`（`SH/NN/TP`）命令缓冲中硬编码的 24B `GL.OCB_REMAP`（`0x08010E4E/4F/50`）模板以防真机覆写全局 NPU SRAM 重映射寄存器；所有产物均经 `nbg_runner` 实机仿真对齐与 [tools/nab_tool.py](tools/nab_tool.py) 严格契约审计（含 `ocb_remap_op_clobbers == 0` 门禁）后，方可回填至用户自行提取的明文 `default.nab`。
+- **编译器扩展、`GL.OCB_REMAP` 清洗与[无密钥回填](#42-适配机型的无密钥本地校验回填)**：在 [native/pose_nbg_compiler.cpp](native/pose_nbg_compiler.cpp) 中原生支持 `SYMMETRIC_PER_CHANNEL`、`Reshape`、`Transpose (Permute)` 与 `Sigmoid` 以完整覆盖 `#07`（`[3,1]` 二维输出）及 `#08`（21 输出含 `[6,S,S,1]` NHWC 置信度转置）二进制契约，并自动无损剥离 `TIM-VX v1.1.34` 在 `op[1..N-1]`（`SH/NN/TP`）命令缓冲中硬编码的 24B `GL.OCB_REMAP`（`0x08010E4E/4F/50`）模板以防真机覆写全局 NPU SRAM 重映射寄存器；所有产物均经 `nbg_runner` 实机仿真对齐与 [tools/nab_tool.py](tools/nab_tool.py) 严格契约审计（含 `ocb_remap_op_clobbers == 0` 门禁）后，方可回填至用户自行提取的明文 `default.nab`。
 
 ---
 
-## 4. 如何使用 FurNet 产物适配更多机型或继续微调
+## 4. 如何使用和继续微调
 
 ### 4.1 产物清单（GitHub Releases 托管）
 
-为保持 Git 主仓库轻量，所有独立模型权重与编译产物统一发布在 **GitHub Releases**（附完整 `audit_report.json`、`SHA256SUMS.txt` 与 `LICENSE`）：
+为保持 Git 主仓库轻量，所有独立模型权重与编译产物统一发布在 **[GitHub Releases](https://github.com/FlightDan/bionz-xr-better-af/releases)**（最新稳定版：**[v5.0.0](https://github.com/FlightDan/bionz-xr-better-af/releases/tag/v5.0.0)**，附完整 `audit_report.json`、`SHA256SUMS.txt` 与 `LICENSE`）：
 
 本仓库及 Release 发布产物**均不包含任何 Sony 专有或受其版权保护的代码、固件二进制文件、`default.nab` 容器或原厂模型权重**。
 
@@ -142,9 +142,33 @@
 | `slot_07_v5_1.nb` / `slot_08_v5_1.nb`（`FurNet-Wild v5.1`） | `VPMN v1.15` (`1.80 / 2.36 MiB`) | 仅限 ILCE-7CR Ver. 2.01 和其他潜在适配机型回填（动物/鸟类槽位 `#07/#08`，较原厂双槽净减 `1.36 MiB`） |
 | `audit_report.json` + `SHA256SUMS.txt` | 审计报告与校验和 | 验证张量维度、`scale/zp`、`pool_size = 0x0`、`ocb_remap_op_clobbers = 0`、`<= 2 LSB` 对齐与文件完整性 |
 
-> **组合回填说明**：用户使用纯标准库无密钥工具 `tools/nab_tool.py replace` 可按需单独替换 `[12, 13]`（人像/兽装）、单独替换 `[7, 8]`（野生动物/鸟类），或以隔离方式同时替换 `[7, 8, 12, 13]`；在野生动物/鸟类模式下，推荐机身识别目标选择 **`动物/鸟类`** 档以获得最广覆盖。
+> **下载与选型速查**：前往 **[GitHub Releases（v5.0.0）](https://github.com/FlightDan/bionz-xr-better-af/releases/tag/v5.0.0)** 查看选型速查表并下载所需模型；下载后请按下方 **[4.2 适配机型的无密钥本地校验回填](#42-适配机型的无密钥本地校验回填)** 执行本地校验回填。
 
-### 4.2 适配其他 BIONZ XR 机型或其他 NPU 平台
+### 4.2 适配机型的无密钥本地校验回填
+
+针对已完成全链路验证的 **Sony α7CR (`ILCE-7CR`) Ver. 2.01**（及其他量化契约完全一致的潜在适配机型），用户可使用纯 Python 标准库、无密钥工具 [tools/nab_tool.py](tools/nab_tool.py) 将从 **[GitHub Releases](https://github.com/FlightDan/bionz-xr-better-af/releases/latest)** 下载的 `.nb` 文件回填至本人合法持有设备提取的明文 `default.nab`。工具默认开启严格契约校验（核验张量维度、`scale/zp`、`hw_target = 0xd4`、`pool_size = 0x0` 及 `ocb_remap_op_clobbers = 0`），支持按需单独替换 `[12, 13]`（人像/兽装）、单独替换 `[7, 8]`（野生动物/鸟类），或以隔离方式四槽组合替换 `[7, 8, 12, 13]`（野生动物/鸟类模式下推荐机身识别目标选择 **`动物/鸟类`** 档以获得最广覆盖）：
+
+```bash
+# 示例 1：仅替换人像 / 兽装槽位 (#12 / #13；纯真人版本请改用 FurNet-v5.0-human-ilce7cr-v201-slot{12,13}.nb)
+python tools/nab_tool.py replace --stock default.nab --out custom_default.nab \
+  --slot 12=FurNet-v5.0-fursuit-ilce7cr-v201-slot12.nb \
+  --slot 13=FurNet-v5.0-fursuit-ilce7cr-v201-slot13.nb
+
+# 示例 2：仅替换野生动物 / 鸟类槽位 (#07 / #08)
+python tools/nab_tool.py replace --stock default.nab --out custom_default.nab \
+  --slot 7=slot_07_v5_1.nb \
+  --slot 8=slot_08_v5_1.nb
+
+# 示例 3：四槽隔离组合替换 (#07 / #08 + #12 / #13)
+python tools/nab_tool.py replace --stock default.nab --out custom_default.nab \
+  --slot 7=slot_07_v5_1.nb --slot 8=slot_08_v5_1.nb \
+  --slot 12=FurNet-v5.0-fursuit-ilce7cr-v201-slot12.nb \
+  --slot 13=FurNet-v5.0-fursuit-ilce7cr-v201-slot13.nb
+```
+
+> **实机操作前必读**：写入相机前请务必阅读 [docs/TECHNICAL_REFERENCE.md](docs/TECHNICAL_REFERENCE.md#6-与-a7cr-hybrid-firmware方法-b集成及实机安全规范)，完成全量只读备份、恢复 `default.nab` 原厂 inode 权限与属主（`0644 / 57285:1000`），并失效 WBI4 休眠镜像后拔电池 ≥ 60 秒冷启动。严禁将 `ILCE-7CR Ver. 2.01` 的 `.nb` 直接刷入其他机型或不同固件版本。
+
+### 4.3 适配其他 BIONZ XR 机型或其他 NPU 平台
 
 不同 BIONZ XR 机型或固件版本可能具有不同的输入分辨率、`scale/zp`、Vivante `hw_target` PID 或 `VPMN` 版本。推荐按以下流程迁移：
 
@@ -167,7 +191,7 @@
      --stock-nab /path/to/target_default.nab --slot 12 --nb ./compiled/slot_12.nb
    ```
 
-### 4.3 基于 `FurNet` 继续微调
+### 4.4 基于 `FurNet` 继续微调
 
 如需针对特定主体（自定义角色、特定宠物或新遮挡场景）做增量微调，建议以纯真人底座 `FurNet-v5.0-human` 为起点（`fursuit_pose/train_v5.py`），或基于 `wildlife_af/`（`train_aed_v51.py` / `train_det.py`）扩展动物/鸟类槽位，并混入一定比例的常规正样本与纯净空景负样本防止遗忘：
 
@@ -185,7 +209,7 @@ python -m fursuit_pose.train \
 - 完整本地环境搭建、训练参数与编译步骤：[HANDOFF.md](HANDOFF.md)
 - 17 槽位量化契约、片上 SRAM 公式与底层逆向档案：[docs/TECHNICAL_REFERENCE.md](docs/TECHNICAL_REFERENCE.md)
 
-### 4.4 Roadmap
+### 4.5 Roadmap
 
 - [x] **原生动物 / 鸟类两阶段升级（`FurNet-Wild v5.1`，`#07 + #08`）**：已完成 `QARepVGG+DBB`、`DINOv2-L` MGD 蒸馏、反吸树枝合成、紧头 `TAL` 重训与实机 `VIP9000NANODI` 全链路验证。
 - [x] **`v5` 技术栈反哺人像与兽装槽位（`FurNet v5.0`，`#12 + #13`）**：已完成横竖屏双槽 `clean 1+2+3+4` 升级，竖屏 `#13` 眼部与遮挡兽装精度大幅跃升。
