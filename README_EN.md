@@ -192,8 +192,31 @@ Additional documentation (currently in Chinese):
 
 ## 5. License & Legal Notices
 
-- **License (MITNC-1.0)**: Source code, documentation, benchmarks, and original `FurNet` model weights are released under **[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)** (`LicenseRef-MITNC-1.0`). Excluding Anthropic, PBC (and its affiliates/automated systems) under Section 2, it grants full MIT-style permissions free of charge while reserving TDM rights under EU Directive `2019/790` Art. 4(3). Upstream tools and public datasets (`TIM-VX`, `PyTorch`, `DINOv2`, `COCO`, etc.) remain governed by their own licenses.
-- **Trademarks**: `Sony`, `α`, `Alpha`, `ILCE-7CR`, `BIONZ`, and `BIONZ XR` are registered trademarks of Sony Group Corporation and its affiliates; `VeriSilicon`, `Vivante`, and `TIM-VX` belong to VeriSilicon Holdings Co., Ltd. All names are used strictly for nominative fair use to indicate hardware compatibility.
-- **Disclaimer of Warranty & Liability**: Modifying camera firmware or internal AI dictionary files is high-risk and may **void warranties, cause AF malfunctions, or brick the device**. This project is provided **"AS IS"** without warranty of any kind; back up your factory firmware before flashing. All risks are borne by the user.
-- **IP & Clean-Room Compliance**: Neither this repository nor its Releases contain or distribute any copyrighted or trade-secret source code, disassembly, firmware images, `default.nab`, `*.rsc`, stock `*.nb` weights, decryption keys, or TPM circumvention tools from Sony or upstream vendors. All code and weights are independently implemented and trained strictly from scratch on public datasets and original annotations, without reusing stock weights or distilling from stock outputs; documented interface contracts are limited to uncopyrightable facts required for interoperability.
-- **Acknowledgments**: Thanks to [VeriSilicon/TIM-VX](https://github.com/VeriSilicon/TIM-VX) (`v1.1.34`), [COCO](https://cocodataset.org/) / `NABirds` / `CUB-200-2011` / `AnimalWeb` / `AP-10K` / `Birds-525`, [Meta AI DINOv2](https://github.com/facebookresearch/dinov2), [Wikimedia Commons](https://commons.wikimedia.org/) CC photographers, and [fwtool.py](https://github.com/DavidBuchanan314/fwtool.py) & [Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE) for public container format research (no decryption keys are included).
+### 5.1 License (MITNC-1.0)
+
+Source code, documentation, benchmarks, and original `FurNet` model weights in this repository are released under the **[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)** (`SPDX-License-Identifier: LicenseRef-MITNC-1.0`).
+
+- **Summary**: `MITNC-1.0` is a custom source-available license (not an OSI-approved open-source license). To all non-Excluded individuals, researchers, and commercial entities, it grants full MIT-style permissions free of charge (use, copy, modify, merge, publish, distribute, sublicense, and sell), while Section 2 excludes Anthropic, PBC (and its affiliates and automated systems) and expressly reserves text-and-data-mining (TDM) rights under EU Directive `2019/790` Art. 4(3). Refer to [LICENSE](LICENSE) for full terms.
+- **Third-Party Components**: Upstream tools and public datasets (`TIM-VX`, `PyTorch`, `DINOv2`, `COCO`, etc.) remain governed by their respective original licenses.
+
+### 5.2 Trademarks
+
+`Sony`, `α`, `Alpha`, `ILCE-7CR`, `BIONZ`, and `BIONZ XR` are registered trademarks of Sony Group Corporation and its affiliates; `VeriSilicon`, `Vivante`, and `TIM-VX` belong to VeriSilicon Holdings Co., Ltd. All such names are used strictly for nominative fair use to describe hardware compatibility and imply no official endorsement or affiliation.
+
+### 5.3 Disclaimer of Warranty & Liability
+
+Modifying camera firmware or internal AI dictionary files is a high-risk operation that may **void official warranties, cause autofocus malfunctions, result in missed shots, or permanently brick the device**. This project is provided strictly **"AS IS"**, without warranty of any kind, express or implied. Always create a complete factory backup before writing anything to hardware. All risks and consequences are borne solely by the user.
+
+### 5.4 Intellectual Property & Clean-Room Compliance
+
+- **No Proprietary Vendor Assets**: Neither this repository nor its accompanying GitHub Releases distribute or contain any source code, decompiled/disassembled listings, firmware images, system binaries (including without limitation `adam_app.bin`, `default.nab`, or `*.rsc`), stock model weights (stock `*.nb`), cryptographic keys, or technological-protection-measure (TPM) circumvention tools copyrighted, owned, or held as trade secrets by Sony Group Corporation, its affiliates, or upstream silicon/software vendors.
+- **Independent Implementation & Clean Provenance**: All training pipelines, graph exporters, and utility scripts in this repository are independently authored. All `FurNet` and `FurNet-Wild` architectures and weights are trained strictly from scratch on public datasets (e.g., COCO `train2017` and public wildlife/bird datasets) and independently curated annotations, with **zero parameter extraction, weight reuse, or knowledge distillation from stock firmware models**.
+- **Interoperability Scope**: Hardware container layouts and tensor quantization contracts documented or referenced herein (input/output dimensions, channel semantics, `scale/zp`, and `VPMN` interface parameters) are limited strictly to uncopyrightable interface specifications necessary for hardware-software interoperability under applicable statutory exceptions and fair-use principles. Any on-device validation requires the end user to locally supply plaintext files lawfully extracted from hardware they own, in compliance with applicable local laws.
+
+### 5.5 Acknowledgments
+
+- [VeriSilicon/TIM-VX](https://github.com/VeriSilicon/TIM-VX) (`v1.1.34`): OpenVX graph compiler and `VIP9000NANODI_PID0XD4` emulator runtime.
+- [COCO Dataset](https://cocodataset.org/), `NABirds`, `CUB-200-2011`, `AnimalWeb`, `AP-10K`, and `Birds-525`: Public human keypoint and cross-species wildlife/bird benchmarks and training sets.
+- [Meta AI DINOv2](https://github.com/facebookresearch/dinov2): Training-time offline semantic distillation teacher (completely stripped at export).
+- [Wikimedia Commons](https://commons.wikimedia.org/) photographers and CC community: Public Creative Commons wildlife photographs used in the Figures 6 & 8 real-world wildlife and natural occlusion evaluations.
+- [fwtool.py](https://github.com/DavidBuchanan314/fwtool.py) & [Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE): Public camera container format research (no decryption keys are included in this repository).

@@ -192,8 +192,33 @@ python -m fursuit_pose.train_v5 \
 
 ## 5. 许可证与法律声明（License & Legal Notices）
 
-- **许可证（MITNC-1.0）**：本项目源码、文档、评测基准及自研 `FurNet` 模型权重采用 **[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)**（`LicenseRef-MITNC-1.0`）发布。除协议第 2 条明示排除的实体（Anthropic, PBC 及其关联方与自动化采集/训练系统）外，向所有个人、科研机构与商业用户免费授予完整 MIT 风格权限，同时依据欧盟指令 `2019/790` 第 4(3) 条保留对被排除方的 TDM 权利；`TIM-VX`、`PyTorch`、`DINOv2`、`COCO` 等上游组件与公开数据集遵循其各自原许可证。
-- **商标声明**：`Sony`、`索尼`、`α`、`Alpha`、`ILCE-7CR`、`BIONZ`、`BIONZ XR` 为 Sony Group Corporation 及其关联公司注册商标；`VeriSilicon`、`Vivante`、`TIM-VX` 为芯原微电子相关标识，此处仅作硬件兼容性指名说明（Nominative Fair Use），不代表官方认可或背书。
-- **风险与免责声明**：修改相机内部固件或 AI 模型字典属于高风险操作，可能导致**丧失保修、对焦异常、拍摄失误甚至设备变砖**。本项目按“原样（AS-IS）”提供，不附带任何明示或暗示担保，实机写入前请务必完成原厂备份，一切风险由使用者自行承担。
-- **知识产权与洁净室合规**：本仓库及 Releases 不包含亦不分发任何 Sony 或上游厂商受版权/商业秘密保护的源代码、反汇编代码、固件映像、`default.nab`、`*.rsc`、原厂 `*.nb` 权重、加解密密钥或 TPM 绕过工具。全部训练代码与模型权重均为独立实现，基于公开数据集及自有标注从零训练，未复用原厂权重或以其输出作蒸馏；文档中的容器与量化契约信息仅限软硬件互操作性必需接口事实。
-- **致谢**：感谢 [VeriSilicon/TIM-VX](https://github.com/VeriSilicon/TIM-VX)（`v1.1.34`）、[COCO](https://cocodataset.org/) / `NABirds` / `CUB-200-2011` / `AnimalWeb` / `AP-10K` / `Birds-525`、[Meta AI DINOv2](https://github.com/facebookresearch/dinov2)、[Wikimedia Commons](https://commons.wikimedia.org/) CC 摄影师社区，以及 [fwtool.py](https://github.com/DavidBuchanan314/fwtool.py) 与 [Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE) 的公开容器结构研究（本仓库未集成解密密钥）。
+### 5.1 许可证（MITNC-1.0）
+
+本项目源码、文档、评测基准及自研 `FurNet` 模型权重采用 **[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)**（SPDX 标识：`LicenseRef-MITNC-1.0`）发布。
+
+- **说明**：`MITNC-1.0` 属于自定义源码可用协议（Source-Available，非 OSI 开源定义协议）；除协议第 2 条明示排除的实体（Anthropic, PBC 及其关联方与自动化采集/训练系统）外，向所有个人、科研机构与商业用户免费授予完整的 MIT 风格权限（含使用、复制、修改、合并、分发、再许可与商业使用），同时依据欧盟指令 `2019/790` 第 4(3) 条保留对被排除方的文本与数据挖掘（TDM）权利。完整条款请以根目录 [LICENSE](LICENSE) 为准。
+- **第三方依赖**：`TIM-VX`、`PyTorch`、`DINOv2`、`COCO` 等上游组件与公开数据集仍遵循其各自原始许可证，不受本协议重许可。
+
+### 5.2 商标声明（Trademarks）
+
+`Sony`、`索尼`、`α`、`Alpha`、`ILCE-7CR`、`BIONZ`、`BIONZ XR` 均为 Sony Group Corporation 及其关联公司的注册商标；`VeriSilicon`、`Vivante`、`TIM-VX` 为芯原微电子（VeriSilicon）的相关标识。本文档及代码注释中提及上述名称仅用于指名说明目标硬件兼容性（Nominative Fair Use），不代表任何官方认可、合作或背书。
+
+### 5.3 风险与免责声明（Disclaimer of Warranty & Liability）
+
+修改相机内部固件或 AI 模型字典文件属于高风险操作，可能导致**丧失官方保修资格、自动对焦异常、重要拍摄失误甚至设备无法启动（“变砖”）**。本项目及其全部文件按“原样（AS-IS）”提供，不附带任何明示或暗示的担保（包括适销性、特定用途适用性与不侵权担保）。在执行任何实机写入前，请务必完成机身原厂备份。
+
+一切使用、编译、刷写风险与后果均由使用者自行承担。
+
+### 5.4 知识产权与独立研发合规声明（Intellectual Property & Clean-Room Compliance）
+
+- **无原厂受保护资产**：本仓库及随附 GitHub Releases 发布产物均不包含、亦不分发任何由 Sony Group Corporation 及其关联公司（或任何上游芯片与软件供应商）享有著作权（版权）、商业秘密或其他知识产权的源代码、反编译/反汇编代码、固件映像或系统二进制文件（包括但不限于 `adam_app.bin`、`default.nab`、`*.rsc`）、原厂模型权重（原厂 `*.nb`），以及任何固件加解密密钥或规避技术保护措施（TPM）的绕过工具。
+- **独立实现与洁净训练来源**：本项目全部训练框架、图导出器与辅助脚本均由项目贡献者独立编写；`FurNet` 与 `FurNet-Wild` 系列模型架构与权重完全基于公开数据集（如 COCO `train2017`、公开野生动物/鸟类基准）及自有标注样本从零训练（From-Scratch），**未提取或复用任何原厂权重参数，亦未使用任何原厂模型输出进行知识蒸馏**。
+- **互操作性研究边界**：文档与代码中涉及的容器结构及张量量化契约（如分辨率、通道定义、`scale/zp` 与 `VPMN` 接口参数）仅限于实现软硬件互操作性（Interoperability）所必需的非受版权保护接口事实，符合适用法律关于兼容性研究的法定例外与合理使用原则。用户如需执行实机测试，须在遵守所在地法律法规的前提下，使用从本人合法持有的设备中自行提取的明文文件于本地完成校验与回填。
+
+### 5.5 致谢（Acknowledgments）
+
+- [VeriSilicon/TIM-VX](https://github.com/VeriSilicon/TIM-VX)（`v1.1.34`）：提供 `VIP9000NANODI_PID0XD4` OpenVX 图构建与 `VPMN v1.15` 编译器/仿真运行环境。
+- [COCO Dataset](https://cocodataset.org/)、`NABirds`、`CUB-200-2011`、`AnimalWeb`、`AP-10K` 与 `Birds-525`：提供公开人类姿态及跨物种野生动物/鸟类基准与训练集。
+- [Meta AI DINOv2](https://github.com/facebookresearch/dinov2)：提供训练期离线特征蒸馏教师模型（导出期完全剥离）。
+- [Wikimedia Commons](https://commons.wikimedia.org/) 摄影师与 CC 授权社区：为图 6 与图 8 的真实野生动物及自然遮挡实拍评测提供公开 CC 授权照片。
+- [fwtool.py](https://github.com/DavidBuchanan314/fwtool.py) 与 [Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE)：提供公开的相机容器结构研究参考（本仓库未集成其解密密钥）。
