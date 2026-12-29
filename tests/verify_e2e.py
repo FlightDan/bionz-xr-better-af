@@ -62,6 +62,8 @@ def check1_nab_roundtrip(stock_nab: Path) -> bytes:
     assert orig_sha == STOCK_NAB_SHA256, f"Unexpected stock SHA-256: {orig_sha}"
     parsed = parse_nab(data)
     assert parsed["n_models"] == 17, f"Expected 17 models, got {parsed['n_models']}"
+    for e in parsed["entries"]:
+        assert e["vpmn"]["ocb_remap_op_clobbers"] == 0, f"Stock slot #{e['model_id']} had OCB_REMAP clobbers"
     rebuilt = build_nab(parsed, None, strict=True)
     rebuilt_sha = sha256_bytes(rebuilt)
     assert rebuilt_sha == STOCK_NAB_SHA256, f"Round-trip SHA mismatch: {rebuilt_sha}"
@@ -133,6 +135,7 @@ def check3_op_parity(tmp: Path) -> None:
     nb_path = tmp / "parity.nb"
     dag_path.write_bytes(dag.serialize())
     compile_dag(dag_path, nb_path, validate=True)
+    assert parse_vpmn_info(nb_path.read_bytes())["ocb_remap_op_clobbers"] == 0
     got = run_nbg_raw(nb_path, [x], [ref.shape])[0]
     diff = np.abs(got.astype(np.int32) - ref.astype(np.int32))
     max_abs = int(diff.max())
@@ -166,6 +169,7 @@ def check4_train_export_compile(stock_data: bytes, tmp: Path) -> dict[int, bytes
         _dag, log = export_model_to_nbg(model, sid, out_nb, calib)
         nb_bytes = out_nb.read_bytes()
         info = parse_vpmn_info(nb_bytes)
+        assert info["ocb_remap_op_clobbers"] == 0, f"Compiled slot #{sid} still has OCB_REMAP clobbers"
         validate_replacement_contract(sid, stock_by_id[sid], info)
         built_nbs[sid] = nb_bytes
         print(f"  Slot #{sid:2d}: {len(nb_bytes)} B | {log.splitlines()[0]}")
@@ -256,6 +260,7 @@ def check6_v4_repvgg_fpn_parity(stock_data: bytes, tmp: Path) -> None:
     dc_nb_path = tmp / "deconv_p.nb"
     dc_dag_path.write_bytes(dag_dc.serialize())
     compile_dag(dc_dag_path, dc_nb_path, validate=True)
+    assert parse_vpmn_info(dc_nb_path.read_bytes())["ocb_remap_op_clobbers"] == 0
     got_dc = run_nbg_raw(dc_nb_path, [x_dc], [ref_dc.shape])[0]
     diff_dc = np.abs(got_dc.astype(np.int32) - ref_dc.astype(np.int32))
     w2_dc = float((diff_dc <= 2).mean() * 100.0)
@@ -291,7 +296,9 @@ def check6_v4_repvgg_fpn_parity(stock_data: bytes, tmp: Path) -> None:
     dag_v4, log_v4 = export_model_to_nbg(m_v4, 12, out_nb, calib)
     parsed = parse_nab(stock_data)
     stock12 = next(e["vpmn"] for e in parsed["entries"] if e["model_id"] == 12)
-    validate_replacement_contract(12, stock12, parse_vpmn_info(out_nb.read_bytes()))
+    v4_info = parse_vpmn_info(out_nb.read_bytes())
+    assert v4_info["ocb_remap_op_clobbers"] == 0
+    validate_replacement_contract(12, stock12, v4_info)
 
     inp_t = ds[0]["image"][None, ...]
     inp_u8 = np.clip(np.rint(inp_t.numpy() * 255.0), 0, 255).astype(np.uint8)

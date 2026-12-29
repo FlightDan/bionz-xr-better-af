@@ -139,7 +139,13 @@ def inspect_nbg(nb_path: Path | str) -> str:
     return proc.stdout
 
 
-def compile_dag(dag_path: Path | str, out_nb: Path | str, *, validate: bool = True) -> str:
+def compile_dag(
+    dag_path: Path | str,
+    out_nb: Path | str,
+    *,
+    validate: bool = True,
+    sanitize_ocb_remap: bool = True,
+) -> str:
     use_wsl = _use_wsl_bridge()
     if not use_wsl and not POSE_NBG_COMPILER.is_file():
         raise FileNotFoundError(f"Missing native compiler binary: {POSE_NBG_COMPILER}")
@@ -161,4 +167,16 @@ def compile_dag(dag_path: Path | str, out_nb: Path | str, *, validate: bool = Tr
         raise RuntimeError(
             f"pose_nbg_compiler failed (rc={proc.returncode}):\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
         )
-    return proc.stdout
+    stdout = proc.stdout
+    if sanitize_ocb_remap:
+        from tools.nab_tool import parse_vpmn_info, sanitize_vpmn_ocb_remap
+
+        raw_nb = out_nb.read_bytes()
+        if parse_vpmn_info(raw_nb)["ocb_remap_op_clobbers"] > 0:
+            clean_nb, stats = sanitize_vpmn_ocb_remap(raw_nb)
+            out_nb.write_bytes(clean_nb)
+            stdout += (
+                f"[timvx_bridge] Sanitized GL.OCB_REMAP: "
+                f"stripped={stats['stripped_cmd_buffers']} shifted_patches={stats['shifted_cmd_patches']}\n"
+            )
+    return stdout

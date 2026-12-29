@@ -416,9 +416,9 @@ def cmd_audit_nb(args: argparse.Namespace) -> int:
 
     print(
         f"{'Slot':>4} {'Status':<6} {'VPMN':<5} {'Size(B)':>9} {'dSize':>9} "
-        f"{'hw':>4} {'c':>2} {'AXI':>8} {'VIP':>8} {'Pool':>10} {'StockPool':>10} {'L/O':>7} {'SHA256[:12]':<12}"
+        f"{'hw':>4} {'c':>2} {'AXI':>8} {'VIP':>8} {'Pool':>10} {'StockPool':>10} {'L/O':>7} {'OCB':>4} {'SHA256[:12]':<12}"
     )
-    print("-" * 116)
+    print("-" * 121)
 
     audit_rows: list[dict[str, Any]] = []
     any_fail = False
@@ -464,7 +464,7 @@ def cmd_audit_nb(args: argparse.Namespace) -> int:
             f"{ca_info['hw_target']:#4x} {ca_info['core_count']:>2} "
             f"{ca_info['axi_sram_size']:#8x} {ca_info['vip_sram_size']:#8x} "
             f"{ca_info['pool_size']:#10x} {st_info['pool_size']:#10x} "
-            f"{ca_info['layer_count']}/{ca_info['op_count']:<4} {sha[:12]:<12}"
+            f"{ca_info['layer_count']}/{ca_info['op_count']:<4} {ca_info['ocb_remap_op_clobbers']:>4} {sha[:12]:<12}"
         )
         print(f"     IN : {_fmt_io(ca_info['inputs'][0])}")
         for oi, ot in enumerate(ca_info["outputs"]):
@@ -493,6 +493,7 @@ def cmd_audit_nb(args: argparse.Namespace) -> int:
             "stock_pool_size": hex(st_info["pool_size"]),
             "layer_count": ca_info["layer_count"],
             "op_count": ca_info["op_count"],
+            "ocb_remap_op_clobbers": ca_info["ocb_remap_op_clobbers"],
             "inputs": ca_info["inputs"],
             "outputs": ca_info["outputs"],
         }

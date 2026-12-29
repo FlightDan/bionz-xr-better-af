@@ -66,6 +66,7 @@ Thumbs.db
 ._*
 .vscode/
 .idea/
+.swarm/
 
 # Allow tracked documentation figures
 !docs/assets/*.png

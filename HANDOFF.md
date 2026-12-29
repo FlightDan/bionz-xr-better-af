@@ -332,7 +332,7 @@ python tools/preview_and_audit.py preview `
 
 ### 6.5 注入 `a7cr-hybrid-firmware`（方法 B）并上机
 
-将 `../work/custom_default.nab` 注入 `nflasha15` ext2 分区副本（`debugfs -w` + `e2fsck -fn`，**绝对保持 `BODYDATA_RESTORE.DAT` 为 100% 原厂恢复包**），完整命令与安全检查项见 [docs/TECHNICAL_REFERENCE.md](docs/TECHNICAL_REFERENCE.md#6-与-a7cr-hybrid-firmware方法-b集成及实机安全规范)。
+将 `../work/custom_default.nab` 注入 `nflasha15` ext2 分区副本（`debugfs -w` 务必同时恢复原厂 `mode=0100644, uid=57285, gid=1000` 并通过 `e2fsck -fn`；上机替换后必须失效 WBI4 休眠镜像并拔电池 ≥ 60 秒冷启动，**绝对保持原厂恢复包纯净**），完整命令与安全检查项见 [docs/TECHNICAL_REFERENCE.md](docs/TECHNICAL_REFERENCE.md#6-与-a7cr-hybrid-firmware方法-b集成及实机安全规范)。
 
 ---
 
@@ -350,5 +350,6 @@ python tools/preview_and_audit.py preview `
 | `CUDA out of memory` | 显存低于 8 GB + `batch_size` 太大 | 确认开启 `--amp`，将 `--batch-size` 降至 `8` 或 `16`（同时按比例把 `--lr` 减半） |
 | `--init-from` 报 `size mismatch` | 强行用 `32,64,96,96` 权重加载到 `32,40,96,96` 或误改了 `--arch` | 阶段 2 微调时**只需传 `--init-from`，不要再传 `--backbone-channels`/`--arch`/`--fpn`**，`train.py` 会自动精确继承 Phase-1 架构 |
 | `preview_and_audit.py` 的 `PTQ hm_MAE > 0.02` | 校准图 `calib_32/` 过于单一（全亮/全人/全兽）或存在极端异常值 | 重新挑 `32` 张覆盖美系/日系/写实/真人/暗光的代表图放到 `calib_32/` 后重新运行 `export_quant` |
+| `nab_tool.py replace` 报 `rejected ... non-init GL.OCB_REMAP` | 旧版 `pose_nbg_compiler` 未剥离 `TIM-VX v1.1.34` 在 `op[1..N-1]` 插入的 24B `GL.OCB_REMAP` 模板（真机会覆写全局 NPU SRAM 重映射） | 运行 `python tools/nab_tool.py sanitize-nb --in raw.nb --out clean.nb` 无损修复，并重新编译最新版 `native/pose_nbg_compiler.cpp` |
 | `nab_tool.py replace` 报 `scale`/`dims`/`hw_target` 不一致 | 手动改了 `schema.py` 或用了旧版/错位 `.nb` | 恢复原版 `fursuit_pose/schema.py`，确认从 `ILCE-7CR Ver. 2.01` 的 `default.nab` 提取基线并重跑 `export_quant` |
 | `prelabel-yolo` 报找不到 `yolo26x-pose.pt` | `ultralytics` 版本过老 | 运行 `pip install -U ultralytics`，或临时改用 `--model yolo11x-pose.pt` |

@@ -216,6 +216,20 @@ $$\text{tensor\_bytes} = c_2 \times \left(\frac{H}{2}\right) \times \left(\frac{
 | `6` | `AvgPool2d` | 同 `MaxPool2d` |
 | `7` | `DeConv2d` | `[oc, kw, kh, sw, sh, pl, pr, pt, pb, out_pad_w, out_pad_h, group]`（权重 dims **`(kw,kh,oc,ic)`**） |
 
+*(注：[pose_nbg_compiler.cpp](../native/pose_nbg_compiler.cpp) 当前已进一步扩展支持 `8=Sigmoid / 9=Softmax / 10=Reshape / 11=Transpose / 12=Add / 13=FullyConnected` 以覆盖 `#07/#08` 野生动物槽位。)*
+
+### 5.4 `TIM-VX v1.1.34` `GL.OCB_REMAP` 硬件寄存器覆写问题与无损清洗（实机铁律）
+
+- **硬件根因**：原厂 `default.nab` 全部 17 个模型槽位均**仅在 `op[0]`（`buf[0]` `INIT_STATES`，`otype=65535`）**中包含 `GL.OCB_REMAP`（`0x08010E4E / 0x08010E4F / 0x08010E50`）加载指令，并附带 `p_cnt=3` 条驱动重定位，由机身 `adam_app.bin` 在加载模型时填入真实硬件 SRAM 映射（如 AXI SRAM `0x0ff00000`）；其余 `op[1..N-1]` 命令缓冲从不触碰这三个寄存器。
+- **编译器陷阱**：`TIM-VX v1.1.34` 编译输出会在**每个非初始化算子 `op[1..N-1]`** 的命令缓冲中硬编码插入 24 字节 `GL.OCB_REMAP` 模板（`0x08010E4E=0xFF000000, 0x08010E4F=0x01000000, 0x08010E50=0x01100000`）：
+  - `NN (otype=2)` / `TP (otype=3)` 位于命令缓冲偏移 `0`；
+  - `SH (otype=1)`（如 `#07` 的部分算子）位于 24 字节 `SH_PIPE_PREAMBLE`（`0x08015580 0x2, 0x08010E02 0x701, 0x48000000 0x701`）之后的偏移 `24`。
+- **为何仿真器会漏检**：PC 端 `nbg_runner`（`libEmulator.so`）恰好采用与该模板一致的仿真地址空间，因此仿真推理与数值对齐会 100% 通过；但一上真机，这些无重定位的硬编码值会直接覆写全局 NPU SRAM 重映射寄存器，**不仅导致当前自定义模型失效，还会连带污染机内其他未修改的原厂 AI 对焦模型**。
+- **工具链根治与门禁**：
+  - [pose_nbg_compiler.cpp](../native/pose_nbg_compiler.cpp) 在生成 `.nb` 时默认执行 `SanitizeVpmnOcbRemap()`，无损剥离 `op[1..N-1]`（`SH/NN/TP`）的 24B `GL.OCB_REMAP` 模板、尾填 `0`、缩减对应 `dtab` 长度并将 `PATCH_TYPE_COMMAND (pt=0)` 的 `dest_off` 左移 `24`（同时校验移位后的硬件命令字）；
+  - [timvx_bridge.py](../fursuit_pose/timvx_bridge.py) 的 `compile_dag()` 在返回前会二次复核，如遇旧版未重编二进制自动补做无损清洗；
+  - [nab_tool.py](../tools/nab_tool.py) 的 `parse_vpmn_info()` / `validate_replacement_contract()` 与 [preview_and_audit.py](../tools/preview_and_audit.py) 的 `audit-nb` 均强制门禁 **`ocb_remap_op_clobbers == 0`**，并提供独立命令行 `python tools/nab_tool.py sanitize-nb --in raw.nb --out clean.nb` 供历史 `.nb` 无损修复。
+
 ---
 
 ## 6. 与 `a7cr-hybrid-firmware`（方法 B）集成及实机安全规范
@@ -228,19 +242,25 @@ $$\text{tensor\_bytes} = c_2 \times \left(\frac{H}{2}\right) \times \left(\frac{
 ### 6.2 `nflasha15` 注入与校验命令（Linux / WSL2）
 
 ```bash
-# 假设 custom_default.nab 已通过 nab_tool.py replace 校验通过
+# 假设 custom_default.nab 已通过 nab_tool.py replace 校验通过（含 ocb_remap_op_clobbers == 0）
 # 务必操作副本，保留原厂 nflasha15 备份！
 cp work/stock/nflasha15 work/nflasha15_custom.ext2
 
-# 先删后写避免原位块残留
+# 先读取原厂 default.nab 的 inode 权限与属主（α7CR Ver. 2.01 原厂为 mode=0100644, uid=57285, gid=1000）
+debugfs -R "stat /data/ai_dict/default/default.nab" work/nflasha15_custom.ext2
+
+# 先删后写避免原位块残留，并完整恢复原厂 mode / uid / gid（缺 uid/gid 会被改为宿主当前用户）
 debugfs -w -R "rm /data/ai_dict/default/default.nab" work/nflasha15_custom.ext2
 debugfs -w -R "write work/custom_default.nab /data/ai_dict/default/default.nab" work/nflasha15_custom.ext2
 debugfs -w -R "set_inode_field /data/ai_dict/default/default.nab mode 0100644" work/nflasha15_custom.ext2
+debugfs -w -R "set_inode_field /data/ai_dict/default/default.nab uid 57285" work/nflasha15_custom.ext2
+debugfs -w -R "set_inode_field /data/ai_dict/default/default.nab gid 1000" work/nflasha15_custom.ext2
 
 # 强制只读文件系统一致性校验（必须退出码 0！）
 e2fsck -fn work/nflasha15_custom.ext2
 
-# 可选：回读核对 SHA-256
+# 可选：回读核对 SHA-256 与 inode 属性
+debugfs -R "stat /data/ai_dict/default/default.nab" work/nflasha15_custom.ext2
 debugfs -R "dump /data/ai_dict/default/default.nab /tmp/readback.nab" work/nflasha15_custom.ext2
 sha256sum work/custom_default.nab /tmp/readback.nab
 rm -f /tmp/readback.nab
@@ -248,9 +268,11 @@ rm -f /tmp/readback.nab
 
 ### 6.3 实机上机安全铁律
 
-1. **强制四层全量只读备份**：写入任何修改前，必须先通过 USB Senser 完成双份全量只读备份并做回读校验。
-2. **保持恢复包 100% 原厂**：**绝对不要**把自定义 `default.nab` 写入 `BODYDATA_RESTORE.DAT`，确保随时可一键刷回纯净 `ILCE-7CR Ver. 2.01`。
-3. **分两步稳妥上机验证**：
-   - **第一包**：仅替换 `#12` 与 `#13`（均 `pool=0x0` 且体积小于原厂），验证人类主体识别下兽装与真人眼/鼻追焦及横竖拍切换。
-   - **第二包（可选）**：如需同步更新备用槽位 `#1`，请确保使用 `--backbone-channels 32,40,96,96` 编译出的 **`pool=0x0`** 版本，避免 `0x2a0400` 池溢出风险。
-4. **切勿跨机型混刷**：本文档全部哈希、偏移、量化 `scale/zp` 均仅针对 **`ILCE-7CR Ver. 2.01`**，不可直接用于 α7C II / α7R V 或其他固件版本。
+1. **强制全量只读备份**：写入任何修改前，必须先对当前机身完成完整只读备份并做回读校验。
+2. **保持恢复包 100% 原厂**：**绝对不要**把自定义 `default.nab` 写入恢复镜像，确保随时可一键刷回纯净 `ILCE-7CR Ver. 2.01`。
+3. **强制通过 `GL.OCB_REMAP` 门禁（`ocb_remap_op_clobbers == 0`）**：任何通过 `TIM-VX v1.1.34` 编译的 `.nb` 在写入 `default.nab` 前，必须确认已剥离 `op[1..N-1]` 中的 24B `GL.OCB_REMAP` 模板（`nab_tool.py replace` 默认严格拒绝未清洗模型；禁止使用 `--no-strict` 绕过）。
+4. **必须失效 WBI4 休眠镜像并拔电池冷启动**：α7CR 正常关机默认走 WBI4 休眠快照（`nflasha5` `WBI2` / 运行时 `*wbi4` `image_mode=2`）。替换 `default.nab` 后必须同步失效休眠快照（例如离线修改 `nflasha5` 魔数或在线触发 WBI drop），并在正常关机待存取灯熄灭后**取出电池 ≥ 60 秒**再装回冷启动，避免相机从旧休眠状态恢复导致新模型未加载或文件系统缓存错乱。
+5. **保证容器与文件系统原子完整性**：
+   - 若离线重打包 `BODYDATA.DAT`：修改 `nflasha15` 后还必须同步更新包内 `0701_part_image_sum/part_image.sum` 对应的 CRC-32 与字节数；
+   - 若在机在线替换 `/usr/data/ai_dict/default/default.nab`：应先写入同目录临时文件、整文件计算并核对 SHA-256、恢复 `mode=0644 / uid=57285 / gid=1000`、`fsync` 文件后原子 `renameat` 替换，并 `fsync` 所在目录。
+6. **分步稳妥验证，切勿跨机型混刷**：优先仅替换所需隔离槽位（如 `#12+#13` 或 `#07+#08`，均 `pool=0x0`）；本文档全部哈希、偏移、量化 `scale/zp` 均仅针对 **`ILCE-7CR Ver. 2.01`**，不可直接用于 α7C II / α7R V 或其他固件版本。

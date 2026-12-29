@@ -9,6 +9,7 @@ Subcommands:
   inspect      Validate and print metadata for all 17 VPMN models in default.nab
   unpack       Unpack all 17 VPMN models (slot_01.nb .. slot_17.nb) + manifest.json
   replace      Replace one or more slots in default.nab with validated replacement .nb files
+  sanitize-nb  Losslessly strip non-init GL.OCB_REMAP boilerplate from TIM-VX .nb files
 """
 from __future__ import annotations
 
@@ -346,6 +347,31 @@ def parse_vpmn_info(buf: bytes | memoryview, base: int = 0) -> dict:
 
     inputs = _read_tensors(in_off, in_sz, in_count)
     outputs = _read_tensors(out_off, out_sz, out_count)
+
+    # Detect non-init GL.OCB_REMAP (0x08010e4e/4f/50) state loads which clobber
+    # BIONZ XR global NPU SRAM remap registers after buf[0] INIT_STATES ran once.
+    dtab_off, dtab_sz = struct.unpack_from("<2I", buf, base + 0x198)
+    cmd_data_off, _cmd_data_sz = struct.unpack_from("<2I", buf, base + 0x1A0)
+    init_sz = (
+        struct.unpack_from("<2I", buf, base + dtab_off)[1]
+        if (dtab_sz >= 8 and base + dtab_off + 8 <= len(buf))
+        else 0x40
+    )
+    scan_start = min(len(buf), base + cmd_data_off + init_sz)
+    tail = bytes(buf[scan_start:])
+    ocb_clobbers: list[tuple[int, int, int, int]] = []
+    pat = struct.pack("<I", 0x08010E4E)
+    rel = 0
+    while True:
+        hit = tail.find(pat, rel)
+        if hit < 0:
+            break
+        if hit + 24 <= len(tail):
+            w0, v0, w1, v1, w2, v2 = struct.unpack_from("<6I", tail, hit)
+            if w0 == 0x08010E4E and w1 == 0x08010E4F and w2 == 0x08010E50:
+                ocb_clobbers.append((scan_start - base + hit, v0, v1, v2))
+        rel = hit + 4
+
     return {
         "version": version,
         "version_str": f"{version >> 16}.{version & 0xFFFF}",
@@ -363,6 +389,12 @@ def parse_vpmn_info(buf: bytes | memoryview, base: int = 0) -> dict:
         "axi_sram_size": axi_sram_size,
         "vip_sram_base": vip_sram_base,
         "vip_sram_size": vip_sram_size,
+        "ocb_remap_op_clobbers": len(ocb_clobbers),
+        "first_ocb_remap_clobber": (
+            f"{ocb_clobbers[0][0]:#x} ({ocb_clobbers[0][1]:#x},{ocb_clobbers[0][2]:#x},{ocb_clobbers[0][3]:#x})"
+            if ocb_clobbers
+            else None
+        ),
         "inputs": inputs,
         "outputs": outputs,
         "in_bytes_calc": sum(t["bytes"] for t in inputs),
@@ -486,6 +518,13 @@ def validate_replacement_contract(model_id: int, stock: dict, cand: dict) -> Non
         raise ValueError(f"Slot #{model_id}: axi_sram_size {cand['axi_sram_size']:#x} > {MAX_AXI_SRAM:#x}")
     if cand["vip_sram_size"] > MAX_VIP_SRAM:
         raise ValueError(f"Slot #{model_id}: vip_sram_size {cand['vip_sram_size']:#x} > {MAX_VIP_SRAM:#x}")
+    if cand.get("ocb_remap_op_clobbers", 0) > 0:
+        raise ValueError(
+            f"Slot #{model_id}: rejected {cand['ocb_remap_op_clobbers']} non-init GL.OCB_REMAP "
+            f"state loads (first at {cand.get('first_ocb_remap_clobber')}) which clobber "
+            f"global NPU SRAM remap across all AI AF models; run `tools/nab_tool.py sanitize-nb` "
+            f"or recompile with updated pose_nbg_compiler"
+        )
 
     for io_key in ("inputs", "outputs"):
         st_list, ca_list = stock[io_key], cand[io_key]
@@ -527,11 +566,16 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     )
     for e in parsed["entries"]:
         v = e["vpmn"]
+        ocb_tag = (
+            f" | OCB_CLOBBERS={v['ocb_remap_op_clobbers']}"
+            if v.get("ocb_remap_op_clobbers", 0) > 0
+            else ""
+        )
         print(
             f"  [#{e['model_id']:2d}] {e['vpmn_size']:8d} B ({e['vpmn_size']/1024/1024:4.2f} MiB) "
             f"| VPMN v{v['version_str']} hw={v['hw_target']:#x} core={v['core_count']} "
             f"pool={v['pool_size']:#x} axi={v['axi_sram_size']:#x} vip={v['vip_sram_size']:#x} "
-            f"| L={v['layer_count']:3d} O={v['op_count']:3d} | {v['network_name']}"
+            f"| L={v['layer_count']:3d} O={v['op_count']:3d}{ocb_tag} | {v['network_name']}"
         )
         if args.verbose or e["model_id"] in (1, 12, 13):
             for k, t in enumerate(v["inputs"]):
@@ -603,6 +647,125 @@ def cmd_replace(args: argparse.Namespace) -> int:
     return 0
 
 
+OCB_REMAP_BOILERPLATE = struct.pack(
+    "<6I", 0x08010E4E, 0xFF000000, 0x08010E4F, 0x01000000, 0x08010E50, 0x01100000
+)
+SH_PIPE_PREAMBLE = struct.pack(
+    "<6I", 0x08015580, 0x00000002, 0x08010E02, 0x00000701, 0x48000000, 0x00000701
+)
+
+
+def sanitize_vpmn_ocb_remap(raw_nb: bytes) -> tuple[bytes, dict]:
+    """Losslessly strip TIM-VX's 24-byte GL.OCB_REMAP boilerplate from op[1..N-1] command buffers (SH/NN/TP).
+
+    Idempotent: returns raw_nb unchanged when no non-init GL.OCB_REMAP state loads are present.
+    """
+    if raw_nb[:4] != VPMN_MAGIC:
+        raise ValueError(f"Invalid VPMN magic: {raw_nb[:4]!r}")
+    pre_info = parse_vpmn_info(raw_nb)
+    if pre_info["ocb_remap_op_clobbers"] == 0:
+        return bytes(raw_nb), {"stripped_cmd_buffers": 0, "shifted_cmd_patches": 0, "already_clean": True}
+
+    buf = bytearray(raw_nb)
+    s190_off, s190_sz = struct.unpack_from("<2I", buf, 0x190)
+    dtab_off, dtab_sz = struct.unpack_from("<2I", buf, 0x198)
+    data_off, data_sz = struct.unpack_from("<2I", buf, 0x1A0)
+    s1c0_off, _s1c0_sz = struct.unpack_from("<2I", buf, 0x1C0)
+    n_ops = s190_sz // 24
+    n_dtab = dtab_sz // 8
+
+    cmd_didxs: set[int] = set()
+    coeff_didxs: set[int] = set()
+    for oi in range(n_ops):
+        otype, _sub_idx, _lyr, d_idx, p_start, p_cnt = struct.unpack_from("<6I", buf, s190_off + oi * 24)
+        if oi > 0 and otype in (1, 2, 3):
+            if d_idx >= n_dtab:
+                raise ValueError(f"op[{oi}] d_idx {d_idx} out of range (n_dtab={n_dtab})")
+            cmd_didxs.add(d_idx)
+        for k in range(p_cnt):
+            pt, _doff, st, idx, _soff, _tr, _nm = struct.unpack_from("<7I", buf, s1c0_off + (p_start + k) * 28)
+            if pt == 1 and st in (5, 6, 7) and idx != 0xFFFFFFFF:
+                coeff_didxs.add(idx)
+    if 0 in cmd_didxs:
+        raise ValueError("Non-init op unexpectedly references buf[0] INIT_STATES")
+    overlap = cmd_didxs & coeff_didxs
+    if overlap:
+        raise ValueError(f"Command buffer dtab indices overlap coefficients: {sorted(overlap)[:5]}")
+
+    stripped_dtabs: dict[int, int] = {}
+    patched_p0 = 0
+    for oi in range(1, n_ops):
+        otype, _sub_idx, _lyr, d_idx, p_start, p_cnt = struct.unpack_from("<6I", buf, s190_off + oi * 24)
+        if otype not in (1, 2, 3):
+            continue
+        roff, sz = struct.unpack_from("<2I", buf, dtab_off + d_idx * 8)
+        if roff + sz > data_sz:
+            raise ValueError(f"op[{oi}] command buffer out of bounds")
+        fo = data_off + roff
+        if d_idx not in stripped_dtabs:
+            cmd = bytes(buf[fo : fo + sz])
+            if cmd[:24] == OCB_REMAP_BOILERPLATE:
+                ocb_off = 0
+            elif otype == 1 and cmd[:24] == SH_PIPE_PREAMBLE and cmd[24:48] == OCB_REMAP_BOILERPLATE:
+                ocb_off = 24
+            else:
+                raise ValueError(
+                    f"op[{oi}] (otype={otype}) dtab[{d_idx}] does not contain expected 24B OCB_REMAP boilerplate"
+                )
+            if cmd.find(OCB_REMAP_BOILERPLATE, ocb_off + 24) != -1:
+                raise ValueError(f"op[{oi}] dtab[{d_idx}] contains multiple OCB_REMAP blocks")
+            if sz <= ocb_off + 24 or (sz - 24) % 8 != 0:
+                raise ValueError(f"op[{oi}] dtab[{d_idx}] unexpected command buffer size {sz}")
+            new_cmd = cmd[:ocb_off] + cmd[ocb_off + 24 :]
+            buf[fo : fo + len(new_cmd)] = new_cmd
+            buf[fo + len(new_cmd) : fo + sz] = b"\x00" * 24
+            struct.pack_into("<2I", buf, dtab_off + d_idx * 8, roff, sz - 24)
+            stripped_dtabs[d_idx] = ocb_off
+        ocb_off = stripped_dtabs[d_idx]
+        for k in range(p_cnt):
+            pe_off = s1c0_off + (p_start + k) * 28
+            pt, doff = struct.unpack_from("<2I", buf, pe_off)
+            if pt == 0:
+                if doff < ocb_off + 24:
+                    raise ValueError(
+                        f"op[{oi}] PATCH_TYPE_COMMAND dest_off {doff:#x} precedes stripped OCB block {ocb_off + 24:#x}"
+                    )
+                new_doff = doff - 24
+                cmd_word = struct.unpack_from("<I", buf, fo + new_doff - 4)[0]
+                if otype == 2:
+                    valid_cmd = cmd_word == 0x08010428
+                elif otype == 3:
+                    valid_cmd = cmd_word == 0x0801042E
+                else:  # otype == 1 (SH)
+                    valid_cmd = cmd_word == 0x0801040A or (
+                        (cmd_word & 0xFFFF0000) == 0x08040000 and 0xD800 <= (cmd_word & 0xFFFF) <= 0xD8FF
+                    )
+                if not valid_cmd:
+                    raise ValueError(f"op[{oi}] (otype={otype}) unexpected command word {cmd_word:#x} after shift")
+                struct.pack_into("<I", buf, pe_off + 4, new_doff)
+                patched_p0 += 1
+
+    out = bytes(buf)
+    vinfo = parse_vpmn_info(out)
+    if vinfo["ocb_remap_op_clobbers"] != 0:
+        raise ValueError(f"Post-sanitize check still found {vinfo['ocb_remap_op_clobbers']} OCB_REMAP loads")
+    return out, {
+        "stripped_cmd_buffers": len(stripped_dtabs),
+        "shifted_cmd_patches": patched_p0,
+        "already_clean": False,
+    }
+
+
+def cmd_sanitize_nb(args: argparse.Namespace) -> int:
+    raw = Path(args.input).read_bytes()
+    out_bytes, stats = sanitize_vpmn_ocb_remap(raw)
+    out_path = Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(out_bytes)
+    print(f"[sanitize-nb] Wrote {out_path} ({len(out_bytes)} B, sha256={sha256_bytes(out_bytes)}, {stats})")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -635,6 +798,11 @@ def main() -> int:
     p_rep.add_argument("--out", required=True, help="Output custom default.nab path")
     p_rep.add_argument("--no-strict", action="store_true", help="Skip strict tensor contract validation")
     p_rep.set_defaults(func=cmd_replace)
+
+    p_san = sub.add_parser("sanitize-nb", help="Strip 24B GL.OCB_REMAP boilerplate from op[1..N-1] command buffers (SH/NN/TP)")
+    p_san.add_argument("--in", dest="input", required=True, help="Input .nb path")
+    p_san.add_argument("--out", required=True, help="Output sanitized .nb path")
+    p_san.set_defaults(func=cmd_sanitize_nb)
 
     args = ap.parse_args()
     return args.func(args)
