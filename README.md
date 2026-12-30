@@ -104,15 +104,15 @@
 
 ### 4.1 产物清单（GitHub Releases 托管）
 
-所有独立模型权重与编译产物均发布于 **[GitHub Releases](https://github.com/FlightDan/bionz-xr-better-af/releases)**（最新稳定版：**[v5.0.0](https://github.com/FlightDan/bionz-xr-better-af/releases/tag/v5.0.0)**，附 `audit_report.json`、`SHA256SUMS.txt` 与 `LICENSE`）：
+所有独立模型权重与编译产物均发布于 **[GitHub Releases](https://github.com/FlightDan/bionz-xr-better-af/releases)**（最新稳定版：**[v5.0.0](https://github.com/FlightDan/bionz-xr-better-af/releases/tag/v5.0.0)**，上机 `.nb` 文件置顶排列，附 `verify_audit_report.json` 与 `verify_SHA256SUMS.txt`）：
 
 | Release 产物 | 格式与体积 | 适用场景 |
 |---|---:|---|
 | `slot_{12,13}_furnet_v5_0_{human,fursuit}.nb` | `VPMN v1.15` (`~1.44 MiB`) | `ILCE-7CR Ver. 2.01` 及契约一致适配机型，人像/兽装槽位 `#12/#13` |
 | `slot_{07,08}_furnet_v5_1_wild.nb` | `VPMN v1.15` (`1.80 / 2.36 MiB`) | `ILCE-7CR Ver. 2.01` 及契约一致适配机型，动物/鸟类槽位 `#07/#08`（双槽较原厂缩减 `24.6%`） |
-| `FurNet-v5.0-{human,fursuit}-slot{12,13}.pt`<br>`FurNet-v5.1-wild-slot{07,08}.pt` | PyTorch FP32 (`~7.0 / 9.5–11.5 MB`) | 继续微调、扩展新题材、自定义分辨率 |
-| `FurNet-v5.0-{human,fursuit}-slot{12,13}.onnx`<br>`FurNet-v5.1-wild-slot{07,08}.onnx` | 折叠 FP32 ONNX (`~6.8 / 9.3–11.3 MB`) | 跨机型重编译或其他 NPU（Acuity / TIM-VX / RKNN / TensorRT / NCNN / ORT） |
-| `audit_report.json` + `SHA256SUMS.txt` | 审计报告与校验和 | 核验张量契约、零片外溢出、寄存器清洗与文件完整性 |
+| `weights-FurNet-v5.0-{human,fursuit}-slot{12,13}.pt`<br>`weights-FurNet-v5.1-wild-slot{07,08}.pt` | PyTorch FP32 (`~7.0 / 9.5–11.5 MB`) | 继续微调、扩展新题材、自定义分辨率 |
+| `weights-FurNet-v5.0-{human,fursuit}-slot{12,13}.onnx`<br>`weights-FurNet-v5.1-wild-slot{07,08}.onnx` | 折叠 FP32 ONNX (`~6.8 / 9.3–11.3 MB`) | 跨机型重编译或其他 NPU（Acuity / TIM-VX / RKNN / TensorRT / NCNN / ORT） |
+| `verify_audit_report.json` + `verify_SHA256SUMS.txt` | 审计报告与校验和 | 核验张量契约、零片外溢出、寄存器清洗与文件完整性 |
 
 ### 4.2 适配机型的无密钥本地校验回填
 
@@ -147,14 +147,14 @@ python tools/nab_tool.py replace --nab default.nab --out custom_default.nab \
 2. **导出折叠后的标准 FP32 ONNX**：
    ```bash
    python tools/export_onnx.py \
-     --ckpt FurNet-v5.0-human-slot12.pt \
-     --out FurNet-v5.0-human-slot12.onnx \
+     --ckpt weights-FurNet-v5.0-human-slot12.pt \
+     --out weights-FurNet-v5.0-human-slot12.onnx \
      --slot 12
    ```
 3. **按目标契约重编译并审计**（在 [fursuit_pose/schema.py](fursuit_pose/schema.py) 或 [wildlife_af/schema.py](wildlife_af/schema.py) 中登记目标 `SlotSpec`）：
    ```bash
    python -m fursuit_pose.export_v5 \
-     --ckpt FurNet-v5.0-human-slot12.pt \
+     --ckpt weights-FurNet-v5.0-human-slot12.pt \
      --slot 12 --calib-dir ./calib --calib-count 32 \
      --out-nb ./compiled/slot_12_furnet_v5_0_human.nb
    python tools/preview_and_audit.py audit-nb \

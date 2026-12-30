@@ -230,7 +230,7 @@ python tools/preview_and_audit.py preview `
 ```bash
 python tools/export_onnx.py \
   --ckpt ./work/v5_fursuit_s12_qat_best.pt \
-  --out ./work/FurNet-v5.0-fursuit-slot12.onnx \
+  --out ./work/weights-FurNet-v5.0-fursuit-slot12.onnx \
   --slot 12
 ```
 
@@ -260,7 +260,7 @@ python tools/export_onnx.py \
   --coco-val ./work/coco/val2017 \
   --stock-nb ./work/slots/slot_08.nb \
   --out-nb ./work/compiled/slot_08_furnet_v5_1_wild.nb \
-  --out-onnx ./work/compiled/FurNet-v5.1-wild-slot08.onnx
+  --out-onnx ./work/compiled/weights-FurNet-v5.1-wild-slot08.onnx
 ```
 
 *(Slot `#07` 可在 `train_aed_v51.py` 结束时追加 `--export-nb` 或调用 `wildlife_af.export_quant.export_aed_to_nbg()` 直接导出 `slot_07_furnet_v5_1_wild.nb` 并验证。)*
@@ -274,7 +274,7 @@ python tools/export_onnx.py \
   --slot 8=./work/compiled/slot_08_furnet_v5_1_wild.nb \
   --slot 12=./work/compiled/slot_12_furnet_v5_0_fursuit.nb \
   --slot 13=./work/compiled/slot_13_furnet_v5_0_fursuit.nb \
-  --out-json ./work/audit_report.json
+  --out-json ./work/verify_audit_report.json
 ```
 
 *(未传 `--stock-nab` 时，`audit-nb` 也会自动使用 `schema.py` 中的 `#1 / #7 / #8 / #12 / #13` 精确契约完成离线审计；若需附带 `#12/#13` 的 `nbg_runner` 仿真对齐，可追加 `--ckpt` 与 `--image-dir`。)*

@@ -104,15 +104,15 @@ Pipeline: `PyTorch` (`FP16 AMP` + `ModelEMA`) → frozen `DINOv2-Large` cross-sp
 
 ### 4.1 Release Artifacts (Hosted on GitHub Releases)
 
-All standalone checkpoints and compiled binaries are hosted on **[GitHub Releases](https://github.com/FlightDan/bionz-xr-better-af/releases)** (latest stable: **[v5.0.0](https://github.com/FlightDan/bionz-xr-better-af/releases/tag/v5.0.0)**, with `audit_report.json`, `SHA256SUMS.txt`, and `LICENSE`):
+All standalone checkpoints and compiled binaries are hosted on **[GitHub Releases](https://github.com/FlightDan/bionz-xr-better-af/releases)** (latest stable: **[v5.0.0](https://github.com/FlightDan/bionz-xr-better-af/releases/tag/v5.0.0)**, with `.nb` camera binaries pinned at the top alongside `verify_audit_report.json` and `verify_SHA256SUMS.txt`):
 
 | Release Asset | Format & Size | Intended Use |
 |---|---:|---|
 | `slot_{12,13}_furnet_v5_0_{human,fursuit}.nb` | `VPMN v1.15` (`~1.44 MiB`) | `ILCE-7CR Ver. 2.01` and contract-compatible bodies, human/fursuit slots `#12/#13` |
 | `slot_{07,08}_furnet_v5_1_wild.nb` | `VPMN v1.15` (`1.80 / 2.36 MiB`) | `ILCE-7CR Ver. 2.01` and contract-compatible bodies, wildlife/bird slots `#07/#08` (`-24.6%` vs stock pair) |
-| `FurNet-v5.0-{human,fursuit}-slot{12,13}.pt`<br>`FurNet-v5.1-wild-slot{07,08}.pt` | PyTorch FP32 (`~7.0 / 9.5–11.5 MB`) | Fine-tuning, custom subjects, custom resolutions |
-| `FurNet-v5.0-{human,fursuit}-slot{12,13}.onnx`<br>`FurNet-v5.1-wild-slot{07,08}.onnx` | Folded FP32 ONNX (`~6.8 / 9.3–11.3 MB`) | Cross-camera recompilation or other NPUs (Acuity / TIM-VX / RKNN / TensorRT / NCNN / ORT) |
-| `audit_report.json` + `SHA256SUMS.txt` | Audit & Checksums | Verifies tensor contracts, zero off-chip spill, register sanitization, and SHA-256 |
+| `weights-FurNet-v5.0-{human,fursuit}-slot{12,13}.pt`<br>`weights-FurNet-v5.1-wild-slot{07,08}.pt` | PyTorch FP32 (`~7.0 / 9.5–11.5 MB`) | Fine-tuning, custom subjects, custom resolutions |
+| `weights-FurNet-v5.0-{human,fursuit}-slot{12,13}.onnx`<br>`weights-FurNet-v5.1-wild-slot{07,08}.onnx` | Folded FP32 ONNX (`~6.8 / 9.3–11.3 MB`) | Cross-camera recompilation or other NPUs (Acuity / TIM-VX / RKNN / TensorRT / NCNN / ORT) |
+| `verify_audit_report.json` + `verify_SHA256SUMS.txt` | Audit & Checksums | Verifies tensor contracts, zero off-chip spill, register sanitization, and SHA-256 |
 
 ### 4.2 Keyless Local Repacking for Supported Cameras
 
@@ -147,14 +147,14 @@ python tools/nab_tool.py replace --nab default.nab --out custom_default.nab \
 2. **Export Folded FP32 ONNX**:
    ```bash
    python tools/export_onnx.py \
-     --ckpt FurNet-v5.0-human-slot12.pt \
-     --out FurNet-v5.0-human-slot12.onnx \
+     --ckpt weights-FurNet-v5.0-human-slot12.pt \
+     --out weights-FurNet-v5.0-human-slot12.onnx \
      --slot 12
    ```
 3. **Recompile & Audit for Target Contract** (register the target `SlotSpec` in [fursuit_pose/schema.py](fursuit_pose/schema.py) or [wildlife_af/schema.py](wildlife_af/schema.py)):
    ```bash
    python -m fursuit_pose.export_v5 \
-     --ckpt FurNet-v5.0-human-slot12.pt \
+     --ckpt weights-FurNet-v5.0-human-slot12.pt \
      --slot 12 --calib-dir ./calib --calib-count 32 \
      --out-nb ./compiled/slot_12_furnet_v5_0_human.nb
    python tools/preview_and_audit.py audit-nb \
